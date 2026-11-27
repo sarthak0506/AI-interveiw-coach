@@ -1,0 +1,5 @@
+faster-whisper==1.2.1
+piper-tts==1.4.1
+
+# Newer PyAV removed metadata_errors used by faster-whisper 1.2.1.
+av==15.1.0

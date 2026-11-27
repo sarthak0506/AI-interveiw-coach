@@ -19,6 +19,25 @@ class BaseSTT(ABC):
         raise NotImplementedError
 
 
+class SarvamSTT(BaseSTT):
+    API_URL = "https://api.sarvam.ai/speech-to-text"
+
+    async def transcribe(self, audio_bytes: bytes, filename: str = "audio.wav",
+                         content_type: str = "audio/wav") -> str:
+        if not settings.sarvam_api_key:
+            raise RuntimeError("SARVAM_API_KEY is not configured")
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(
+                self.API_URL,
+                headers={"api-subscription-key": settings.sarvam_api_key},
+                files={"file": (filename, audio_bytes, content_type)},
+                data={"model": settings.sarvam_stt_model, "mode": "transcribe",
+                      "language_code": settings.sarvam_stt_language},
+            )
+            response.raise_for_status()
+        return response.json()["transcript"]
+
+
 class GroqSTT(BaseSTT):
     API_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 
@@ -120,18 +139,16 @@ class FallbackSTT(BaseSTT):
             return await self.primary.transcribe(audio_bytes, filename, content_type)
         except Exception:
             logger.warning(
-                "Primary STT failed; retrying with fallback provider",
-                exc_info=True,
+                "Speech provider failed; using local Whisper",
             )
             return await self.fallback.transcribe(audio_bytes, filename, content_type)
 
 
 def get_stt(primary_provider: str) -> BaseSTT:
-    if primary_provider == "whisper":
-        primary: BaseSTT = WhisperSTT()
-    elif primary_provider == "seamless":
-        primary = SeamlessSTT()
-    else:
-        raise ValueError(f"Unsupported primary STT provider: {primary_provider}")
-
-    return FallbackSTT(primary, GroqSTT())
+    from app.agents.local_speech import LocalSTT
+    if primary_provider not in {"sarvam", "whisper", "seamless", "local"}:
+        raise ValueError(f"Unsupported STT provider: {primary_provider}")
+    local = LocalSTT()
+    if settings.sarvam_api_key and primary_provider != "local":
+        return FallbackSTT(SarvamSTT(), local)
+    return local

@@ -35,7 +35,7 @@ class SessionCreate(BaseModel):
     resume_text: str | None = None
     assessment: dict | None = None
     tts_provider: Literal["sarvam", "supertonic"] = "sarvam"
-    stt_provider: Literal["whisper", "seamless"] = "whisper"
+    stt_provider: Literal["sarvam", "whisper", "seamless"] = "sarvam"
 
 
 class SessionOut(BaseModel):
@@ -44,7 +44,7 @@ class SessionOut(BaseModel):
     jd_text: str
     status: str
     tts_provider: Literal["sarvam", "supertonic"]
-    stt_provider: Literal["whisper", "seamless"]
+    stt_provider: Literal["sarvam", "whisper", "seamless"]
     created_at: datetime
     match_score: int | None = None
     match_report: dict | None = None

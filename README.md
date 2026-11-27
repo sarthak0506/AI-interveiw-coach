@@ -41,7 +41,7 @@ docker-compose.yml       # Postgres 16 for local dev
 
 ## Quick start
 
-On macOS or Linux, run all three apps with:
+On macOS or Linux, run the app and local speech models with:
 
 ```bash
 ./run.sh
@@ -143,3 +143,63 @@ python test_tts_comparison.py     # needs a local Supertonic server + SARVAM_API
   transcription and spoken question prompts
 5. **Phase 4**: scheduling and study-plan reminders
 6. **Phase 5**: optional instructor sharing and cohort progress tools
+
+## Personal Gemini + Sarvam setup
+
+Set `LLM_API_KEY` (Gemini) and `SARVAM_API_KEY` in `backend/.env`.
+Keep keys on the backend; `.env` is ignored by Git. Restart the API after editing keys.
+The default Gemini model is `gemini-3.8-flash`. New sessions use Sarvam for both
+speech recognition (`saaras:v3`) and speech playback (`bulbul:v3`, voice `shubh`).
+Sarvam calls fall back to local Whisper/Piper if unavailable. Groq LLM fallback runs
+only if `FALLBACK_API_KEY` is explicitly configured. Existing sessions also use Sarvam first when its key is configured, then local speech.
+
+Upload a resume and either paste a job description or upload a JD file, then
+click **Generate questions with AI**. Pasted text takes precedence over the JD
+file. Review the generated questions and create the practice interview.
+Sarvam recordings stop after 25 seconds to stay within the short-audio REST
+limit; record another clip to append more to the editable answer.
+Local speech needs no API key after downloading the models. Provider free tiers/credits are account-dependent and limited; the app does not
+purchase credits or enforce a provider-side spending cap.
+
+## One-command local voice practice
+
+Run `./run.sh` from this folder. On the first run it installs the backend and
+speech dependencies and downloads Faster-Whisper small and Piper's
+`en_US-lessac-medium` English voice to `backend/models/` (ignored by Git).
+Subsequent starts reuse the installed dependencies and downloaded models.
+Speech runs inside the backend process, so no extra speech server is needed.
+The script starts the API and frontend, verifies they respond, and stops both
+when you press Ctrl+C. It refuses occupied ports without stopping other apps.
+Logs are in `.runtime/backend.log` and `.runtime/frontend.log`.
+
+Defaults in `backend/.env`:
+
+```dotenv
+API_PORT=8001
+FRONTEND_PORT=5174
+LOCAL_MODELS_DIR=models
+LOCAL_STT_MODEL=small
+LOCAL_STT_LANGUAGE=en
+LOCAL_TTS_VOICE=en_US-lessac-medium
+LOCAL_SPEECH_THREADS=2
+```
+
+Visit http://localhost:5174. Upload a resume, paste the JD, generate questions,
+create the interview, then click **Start practice interview**. Use **Listen to
+question** and **Record answer**. Review the transcript before submitting.
+AI generation/scoring still uses Gemini (`LLM_API_KEY`); local speech does not
+replace the LLM. `SARVAM_API_KEY` can remain blank. If populated, Sarvam is tried
+first; errors (including exhausted credits) fall back to the local models.
+No Groq/ElevenLabs speech fallback is used. A configured Groq LLM fallback is
+independent of speech.
+
+The local voice speaks English. Whisper defaults to English recognition for
+English interviews; set `LOCAL_STT_LANGUAGE=` for automatic language detection.
+This CPU setup prioritizes practical resource usage; longer recordings can take
+noticeable time to transcribe. Accuracy depends on microphone quality, accent,
+and background noise. Larger Whisper models can be selected in `.env`, but need
+more disk space, memory, and processing time. Restart the script after changes.
+
+Gemini requests time out after `LLM_TIMEOUT_SECONDS` (25 seconds by default).
+If `FALLBACK_API_KEY` is set, the configured Groq model is used on failure; the
+default fallback is `openai/gpt-oss-20b`. Neither speech model needs these keys.

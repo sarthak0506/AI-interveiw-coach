@@ -16,7 +16,7 @@ export default function CreateSessionPage() {
     jd_text: "",
     resume_text: "",
   });
-  const [questions, setQuestions] = useState([emptyQuestion()]);
+  const [questions, setQuestions] = useState([]);
   const [submitting, setSubmitting] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState("");
@@ -30,14 +30,15 @@ export default function CreateSessionPage() {
   };
 
   const analyzeDocuments = async () => {
-    if (!files.job_description || !files.resume) {
-      setError("Choose both a job description and a resume before analyzing.");
+    if ((!files.job_description && !form.jd_text.trim()) || !files.resume) {
+      setError("Upload your resume and paste a job description or choose a job description file.");
       return;
     }
     setError("");
     setAnalyzing(true);
     const body = new FormData();
-    body.append("job_description", files.job_description);
+    if (files.job_description) body.append("job_description", files.job_description);
+    body.append("jd_text", form.jd_text);
     body.append("resume", files.resume);
 
     try {
@@ -74,6 +75,10 @@ export default function CreateSessionPage() {
   const handleSubmit = async (event) => {
     event.preventDefault();
     setError("");
+    if (!questions.some((question) => question.text.trim())) {
+      setError("Generate questions before creating your practice interview.");
+      return;
+    }
     setSubmitting(true);
     setCreatedSession(null);
 
@@ -151,7 +156,7 @@ export default function CreateSessionPage() {
           <h2 className="text-lg font-semibold text-slate-900">Role and resume</h2>
           <div className="mt-5 grid gap-5 sm:grid-cols-2">
             <div>
-              <label htmlFor="job_description_file" className="field-label">Job description file</label>
+              <label htmlFor="job_description_file" className="field-label">Job description file (optional if pasted below)</label>
               <input
                 id="job_description_file"
                 type="file"
@@ -180,10 +185,10 @@ export default function CreateSessionPage() {
               <button
                 type="button"
                 onClick={analyzeDocuments}
-                disabled={analyzing || !files.job_description || !files.resume}
+                disabled={analyzing || submitting || (!files.job_description && !form.jd_text.trim()) || !files.resume}
                 className="btn-primary"
               >
-                {analyzing ? "Reviewing documents…" : "Analyze and draft questions"}
+                {analyzing ? "Reviewing documents…" : "Generate questions with AI"}
               </button>
               <p className="text-sm text-slate-500">PDF, DOCX, or TXT; 8 MB max per file.</p>
             </div>
@@ -226,7 +231,7 @@ export default function CreateSessionPage() {
           <div className="flex items-center justify-between gap-4">
             <div>
               <h2 className="text-lg font-semibold text-slate-900">Questions</h2>
-              <p className="mt-1 text-sm text-slate-500">Blank questions are skipped.</p>
+              <p className="mt-1 text-sm text-slate-500">AI drafts questions from your resume and job description. Review or edit them before practice.</p>
             </div>
             <button
               type="button"
@@ -240,7 +245,7 @@ export default function CreateSessionPage() {
           <div className="mt-5 space-y-4">
             {questions.length === 0 ? (
               <p className="rounded-lg border border-dashed border-slate-300 p-5 text-center text-sm text-slate-500">
-                No questions added. You can still create the session.
+                Upload your resume, paste the job description, then click Generate questions with AI.
               </p>
             ) : (
               questions.map((question, index) => (
@@ -269,6 +274,8 @@ export default function CreateSessionPage() {
                       className="field-input"
                     >
                       <option value="behavioral">Behavioral</option>
+                      <option value="technical">Technical</option>
+                      <option value="resume_deep_dive">Resume deep dive</option>
                       <option value="depth_probe">Depth probe</option>
                       <option value="gap_check">Gap check</option>
                     </select>
@@ -289,7 +296,7 @@ export default function CreateSessionPage() {
 
         <div className="flex justify-end gap-3">
           <Link to="/dashboard" className="btn-secondary">Cancel</Link>
-          <button type="submit" disabled={submitting || Boolean(createdSession)} className="btn-primary">
+          <button type="submit" disabled={submitting || analyzing || Boolean(createdSession) || !questions.some((question) => question.text.trim())} className="btn-primary">
             {submitting ? "Saving practice…" : "Create practice interview"}
           </button>
         </div>

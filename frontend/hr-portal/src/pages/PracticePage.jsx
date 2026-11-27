@@ -19,6 +19,7 @@ export default function PracticePage() {
   const [voiceMessage, setVoiceMessage] = useState("");
   const [error, setError] = useState("");
   const recorderRef = useRef(null);
+  const recordingTimerRef = useRef(null);
   const streamRef = useRef(null);
   const audioRef = useRef(null);
 
@@ -52,7 +53,8 @@ export default function PracticePage() {
   }, [sessionId]);
 
   useEffect(() => () => {
-    recorderRef.current?.stop();
+    clearTimeout(recordingTimerRef.current);
+    if (recorderRef.current?.state === "recording") recorderRef.current.stop();
     streamRef.current?.getTracks().forEach((track) => track.stop());
     audioRef.current?.pause();
   }, []);
@@ -105,12 +107,14 @@ export default function PracticePage() {
         if (event.data.size) chunks.push(event.data);
       });
       recorder.addEventListener("error", () => {
+        clearTimeout(recordingTimerRef.current);
         setError("The recording failed. You can type your answer instead.");
         stream.getTracks().forEach((track) => track.stop());
         streamRef.current = null;
         setRecording(false);
       });
       recorder.addEventListener("stop", async () => {
+        clearTimeout(recordingTimerRef.current);
         stream.getTracks().forEach((track) => track.stop());
         streamRef.current = null;
         recorderRef.current = null;
@@ -147,8 +151,15 @@ export default function PracticePage() {
         }
       }, { once: true });
       recorder.start();
+      if (session?.stt_provider === "sarvam") {
+        recordingTimerRef.current = setTimeout(() => {
+          if (recorder.state === "recording") recorder.stop();
+        }, 25000);
+      }
       setRecording(true);
-      setVoiceMessage("Recording. Stop when you have finished your answer.");
+      setVoiceMessage(session?.stt_provider === "sarvam"
+        ? "Recording up to 25 seconds per clip. Record again to append more, or edit the transcript."
+        : "Recording. Stop when you have finished your answer.");
     } catch {
       setError("Microphone access was denied or unavailable. Check browser permissions or type your answer.");
     }

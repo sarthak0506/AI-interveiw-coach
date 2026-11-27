@@ -41,6 +41,9 @@ class GroqLLM(BaseLLM):
         if response_format == "json":
             payload["response_format"] = {"type": "json_object"}
 
+        if settings.fallback_model.startswith("openai/gpt-oss"):
+            payload["reasoning_effort"] = "low"
+
         headers = {
             "Authorization": f"Bearer {settings.fallback_api_key}",
             "Content-Type": "application/json",
@@ -85,10 +88,13 @@ class GeminiLLM(BaseLLM):
                 "response_mime_type": "application/json",
             }
 
+        if settings.llm_model.startswith("gemini-3"):
+            payload.setdefault("generationConfig", {})["thinkingConfig"] = {"thinkingLevel": "low"}
+
         url = f"{self.API_BASE_URL}/{settings.llm_model}:generateContent"
         params = {"key": settings.llm_api_key}
 
-        async with httpx.AsyncClient(timeout=60.0) as client:
+        async with httpx.AsyncClient(timeout=settings.llm_timeout_seconds) as client:
             response = await client.post(url, params=params, json=payload)
             response.raise_for_status()
 
@@ -115,7 +121,6 @@ class FallbackLLM(BaseLLM):
         except Exception:
             logger.warning(
                 "Primary LLM failed; retrying with fallback provider",
-                exc_info=True,
             )
             return await self.fallback.generate(
                 system_prompt,
@@ -126,5 +131,7 @@ class FallbackLLM(BaseLLM):
 
 def get_llm() -> BaseLLM:
     primary = GeminiLLM()
+    if not settings.fallback_api_key:
+        return primary
     fallback = GroqLLM()
     return FallbackLLM(primary, fallback)

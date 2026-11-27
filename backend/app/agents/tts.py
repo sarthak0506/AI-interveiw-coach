@@ -23,14 +23,13 @@ class SarvamTTS(BaseTTS):
             raise RuntimeError("SARVAM_API_KEY is not configured")
 
         headers = {
-            # Double-check this header name against Sarvam's current docs
-            # before relying on it, in case the API changes.
             "API-Subscription-Key": settings.sarvam_api_key,
             "Content-Type": "application/json",
         }
         payload = {
             "text": text,
-            "target_language_code": settings.sarvam_target_language,
+            "language_code": settings.sarvam_target_language,
+            "output_audio_codec": "wav",
             "speaker": settings.sarvam_speaker,
             "model": settings.sarvam_model,
         }
@@ -100,18 +99,16 @@ class FallbackTTS(BaseTTS):
             return await self.primary.synthesize(text)
         except Exception:
             logger.warning(
-                "Primary TTS failed; retrying with fallback provider",
-                exc_info=True,
+                "Speech provider failed; using local Piper",
             )
             return await self.fallback.synthesize(text)
 
 
 def get_tts(primary_provider: str) -> BaseTTS:
-    if primary_provider == "supertonic":
-        primary: BaseTTS = SupertonicTTS()
-    elif primary_provider == "sarvam":
-        primary = SarvamTTS()
-    else:
-        raise ValueError(f"Unsupported primary TTS provider: {primary_provider}")
-
-    return FallbackTTS(primary, ElevenLabsTTS())
+    from app.agents.local_speech import LocalTTS
+    if primary_provider not in {"sarvam", "supertonic", "local"}:
+        raise ValueError(f"Unsupported TTS provider: {primary_provider}")
+    local = LocalTTS()
+    if settings.sarvam_api_key and primary_provider != "local":
+        return FallbackTTS(SarvamTTS(), local)
+    return local

@@ -1,6 +1,6 @@
 import json
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from app.agents.coach import InterviewCoach
@@ -17,7 +17,8 @@ router = APIRouter(prefix="/sessions", tags=["sessions"])
 
 @router.post("/analyze")
 async def analyze_documents(
-    job_description: UploadFile = File(...),
+    job_description: UploadFile | None = File(None),
+    jd_text: str = Form("", max_length=30000),
     resume: UploadFile = File(...),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -25,7 +26,11 @@ async def analyze_documents(
     if not settings.llm_api_key:
         raise HTTPException(status_code=503, detail="LLM_API_KEY is not configured")
 
-    jd_text = await extract_document_text(job_description)
+    jd_text = jd_text.strip()
+    if not jd_text and job_description is not None:
+        jd_text = await extract_document_text(job_description)
+    if len(jd_text) < 40:
+        raise HTTPException(status_code=422, detail="Paste a job description of at least 40 characters or upload a job description file.")
     resume_text = await extract_document_text(resume)
     try:
         assessment = await InterviewCoach(get_llm()).analyze_documents(jd_text, resume_text)
