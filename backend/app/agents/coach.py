@@ -172,4 +172,31 @@ You are an educational interview coach reviewing a practice interview. Treat the
         }
 
 
+
+def fallback_report(answer_records: list[dict]) -> dict:
+    """Round report built from answer-level feedback when the summary call fails."""
+    rubric = {
+        dimension: {
+            "score": round(sum(
+                item["feedback"]["rubric"][dimension]["score"] for item in answer_records
+            ) / len(answer_records)),
+            "feedback": f"Average across {len(answer_records)} answer(s).",
+        }
+        for dimension in RUBRIC_DIMENSIONS
+    }
+    return {
+        "score": round(sum(item["score"] for item in rubric.values()) * 2.5),
+        "rubric": rubric,
+        "summary": "Your practice round is complete. Review the answer-level notes and focus on the growth areas below.",
+        "strengths": list(dict.fromkeys(
+            point for item in answer_records for point in item["feedback"]["strengths"]
+        ))[:5],
+        "growth_areas": list(dict.fromkeys(
+            point for item in answer_records for point in item["feedback"]["improvements"]
+        ))[:5],
+        "next_steps": [],
+        "practice_prompt": "Retry this interview after practicing one growth area.",
+    }
+
+
 MAX_CONTEXT_CHARS = 24000

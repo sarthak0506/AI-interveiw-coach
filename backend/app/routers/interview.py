@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from sqlalchemy.orm import Session
 
-from app.agents.coach import InterviewCoach
+from app.agents.coach import InterviewCoach, fallback_report
 from app.agents.llm import get_llm
 from app.agents.room import create_daily_room, create_daily_token
 from app.agents.stt import get_stt
@@ -300,29 +300,7 @@ async def submit_practice_answer(
     try:
         report = await coach.summarize_attempt(session.jd_text, answer_records)
     except Exception:
-        rubric = {
-            dimension: {
-                "score": round(sum(
-                    item["feedback"]["rubric"][dimension]["score"]
-                    for item in answer_records
-                ) / len(answer_records)),
-                "feedback": f"Average across {len(answer_records)} answer(s).",
-            }
-            for dimension in ("relevance", "evidence", "structure", "clarity")
-        }
-        report = {
-            "score": round(sum(item["score"] for item in rubric.values()) * 2.5),
-            "rubric": rubric,
-            "summary": "Your practice round is complete. Review the answer-level notes and focus on the growth areas below.",
-            "strengths": list(dict.fromkeys(
-                point for item in answer_records for point in item["feedback"]["strengths"]
-            ))[:5],
-            "growth_areas": list(dict.fromkeys(
-                point for item in answer_records for point in item["feedback"]["improvements"]
-            ))[:5],
-            "next_steps": [],
-            "practice_prompt": "Retry this interview after practicing one growth area.",
-        }
+        report = fallback_report(answer_records)
 
     attempt.status = "completed"
     attempt.score = report["score"]
