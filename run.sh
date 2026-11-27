@@ -49,6 +49,7 @@ for port in (settings.api_port, settings.frontend_port):
             raise SystemExit(f'Port {port} is occupied. Stop the previous app, or change API_PORT/FRONTEND_PORT in backend/.env.')
 PY
 "$VENV_DIR/bin/python" prepare_speech.py
+"$VENV_DIR/bin/python" prepare_vision.py
 if grep -q '^DATABASE_URL=postgresql' .env; then
   command -v docker >/dev/null || { echo 'Install Docker or set DATABASE_URL=sqlite:///./dev.db in backend/.env'; exit 1; }
   (cd "$ROOT_DIR" && docker compose up -d postgres)

@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     local_stt_language: str = "en"
     local_tts_voice: str = "en_US-lessac-medium"
     local_speech_threads: int = 2
+    vision_models_dir: str = "models/vision"
     api_port: int = 8001
     frontend_port: int = 5174
 
