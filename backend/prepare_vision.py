@@ -3,27 +3,13 @@ from pathlib import Path
 import tempfile
 import urllib.request
 
-from app.config import settings
+from app.live.vision import face_landmarker_path, yolo_path
 
-BACKEND_DIR = Path(__file__).resolve().parent
 YOLO_URL = "https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo11n.onnx"
 FACE_LANDMARKER_URL = (
     "https://storage.googleapis.com/mediapipe-models/face_landmarker/"
     "face_landmarker/float16/1/face_landmarker.task"
 )
-
-
-def vision_root() -> Path:
-    path = Path(settings.vision_models_dir)
-    return path if path.is_absolute() else BACKEND_DIR / path
-
-
-def yolo_path() -> Path:
-    return vision_root() / "yolo11n.onnx"
-
-
-def face_landmarker_path() -> Path:
-    return vision_root() / "face_landmarker.task"
 
 
 def _download(url: str, target: Path) -> None:
