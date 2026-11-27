@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { callReducer, initialCallState } from "./callState";
+import { callReducer, initialCallState, isRejoinable } from "./callState";
 
 const run = (actions, state = initialCallState) => actions.reduce(callReducer, state);
 
@@ -27,6 +27,16 @@ describe("callReducer", () => {
       { type: "user-transcript", text: "Because.", final: true },
     ]);
     expect(state.transcript.map((item) => item.speaker)).toEqual(["you", "interviewer", "you"]);
+  });
+
+  it("keeps only spoken sentences from bot output (no duplicates, no words)", () => {
+    const state = run([
+      { type: "bot-output", text: "Hi there!", spoken: false, outputType: "sentence" },
+      { type: "bot-output", text: "Hi there!", spoken: true, outputType: "sentence" },
+      { type: "bot-output", text: "Hi", spoken: true, outputType: "word" },
+      { type: "bot-output", text: "Tell me about RAG.", spoken: true, outputType: "sentence" },
+    ]);
+    expect(state.transcript).toEqual([{ speaker: "interviewer", text: "Hi there! Tell me about RAG." }]);
   });
 
   it("is thinking between the user stopping and the bot starting", () => {
@@ -64,5 +74,17 @@ describe("callReducer", () => {
     expect(state.progress).toEqual({ questionNumber: 2, questionCount: 6, elapsed: 75, cap: 1440 });
     expect(state.counts).toEqual({ looking_away: 1 });
     expect(state.ended).toBe("completed");
+  });
+});
+
+describe("isRejoinable", () => {
+  const now = new Date("2026-11-28T10:00:00Z");
+  const attempt = (status, deadline) => ({ live: { status, rejoin_deadline: deadline } });
+
+  it("allows rejoining only while the window is open", () => {
+    expect(isRejoinable(attempt("waiting_rejoin", "2026-11-28T10:01:00+00:00"), now)).toBe(true);
+    expect(isRejoinable(attempt("waiting_rejoin", "2026-11-28T09:59:00+00:00"), now)).toBe(false);
+    expect(isRejoinable(attempt("ended", "2026-11-28T10:01:00+00:00"), now)).toBe(false);
+    expect(isRejoinable({ live: null }, now)).toBe(false);
   });
 });

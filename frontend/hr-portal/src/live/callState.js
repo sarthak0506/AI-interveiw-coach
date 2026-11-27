@@ -22,6 +22,15 @@ export const INTEGRITY_LABELS = {
   left_call: "Left the call",
 };
 
+export const INTEGRITY_NOTICE =
+  "During the interview your camera is checked for a phone, other people, and looking away from the screen. "
+  + "Only the number and time of these alerts are saved — never video or images.";
+
+export function isRejoinable(attempt, now = new Date()) {
+  const deadline = attempt?.live?.rejoin_deadline;
+  return attempt?.live?.status === "waiting_rejoin" && Boolean(deadline) && new Date(deadline) > now;
+}
+
 let nextAlertId = 1;
 
 function appendLine(transcript, speaker, text) {
@@ -80,6 +89,9 @@ export function callReducer(state, action) {
       return { ...state, subtitle: { speaker: "interviewer", text } };
     }
     case "bot-output":
+      // Each sentence arrives twice (about to be spoken, then spoken) plus word-level
+      // progress; keep only spoken sentences so the transcript shows what was said.
+      if (action.outputType === "word" || action.spoken === false) return state;
       return { ...state, transcript: appendLine(state.transcript, "interviewer", action.text) };
     case "bot-stopped":
       return { ...state, botSpeaking: false };

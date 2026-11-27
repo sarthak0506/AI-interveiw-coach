@@ -1,28 +1,24 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
-import { fetchBlob, fetchJson } from "../api/client";
+import { fetchJson } from "../api/client";
 import AppShell from "../components/AppShell";
-import { AttemptHistory, AnswerFeedback, InsightList, RubricFeedback } from "../components/Feedback";
+import {
+  AnswerFeedback,
+  AttemptHistory,
+  InsightList,
+  IntegritySummary,
+  RubricFeedback,
+  TranscriptView,
+} from "../components/Feedback";
+import { INTEGRITY_NOTICE, isRejoinable } from "../live/callState";
 
 export default function PracticePage() {
   const { sessionId } = useParams();
   const [session, setSession] = useState(null);
   const [attempts, setAttempts] = useState([]);
-  const [attempt, setAttempt] = useState(null);
-  const [question, setQuestion] = useState(null);
-  const [answer, setAnswer] = useState("");
-  const [report, setReport] = useState(null);
-  const [scoreChange, setScoreChange] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [recording, setRecording] = useState(false);
-  const [voiceMessage, setVoiceMessage] = useState("");
   const [error, setError] = useState("");
-  const recorderRef = useRef(null);
-  const recordingTimerRef = useRef(null);
-  const streamRef = useRef(null);
-  const audioRef = useRef(null);
 
   useEffect(() => {
     let active = true;
@@ -34,13 +30,6 @@ export default function PracticePage() {
         if (!active) return;
         setSession(sessionData);
         setAttempts(attemptData);
-        const unfinished = attemptData.find((item) => item.status === "in_progress");
-        if (unfinished) {
-          setAttempt(unfinished);
-          setQuestion(unfinished.current_question);
-        } else {
-          setReport(attemptData.find((item) => item.status === "completed")?.report || null);
-        }
       })
       .catch((requestError) => {
         if (active) setError(requestError.message);
@@ -53,180 +42,16 @@ export default function PracticePage() {
     };
   }, [sessionId]);
 
-  useEffect(() => () => {
-    clearTimeout(recordingTimerRef.current);
-    if (recorderRef.current?.state === "recording") recorderRef.current.stop();
-    streamRef.current?.getTracks().forEach((track) => track.stop());
-    audioRef.current?.pause();
-  }, []);
+  const latest = attempts[0];
+  const scoring = latest?.status === "scoring" || (latest?.live?.status === "ended" && latest?.status === "in_progress");
 
-  const playQuestion = async () => {
-    setBusy(true);
-    setError("");
-    setVoiceMessage("");
-    try {
-      const audioBlob = await fetchBlob(`/interview/sessions/${sessionId}/speak`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: question?.text || "" }),
-      });
-      audioRef.current?.pause();
-      const player = new Audio(URL.createObjectURL(audioBlob));
-      audioRef.current = player;
-      player.addEventListener("ended", () => URL.revokeObjectURL(player.src), { once: true });
-      await player.play();
-    } catch (requestError) {
-      setError(`${requestError.message} You can read the question on screen.`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const recordAnswer = async () => {
-    if (recording) {
-      recorderRef.current?.stop();
-      return;
-    }
-    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
-      setError("Audio recording is not supported in this browser. You can type your answer instead.");
-      return;
-    }
-
-    setError("");
-    setVoiceMessage("");
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      streamRef.current = stream;
-      const preferredType = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"]
-        .find((type) => MediaRecorder.isTypeSupported(type));
-      const recorder = preferredType
-        ? new MediaRecorder(stream, { mimeType: preferredType })
-        : new MediaRecorder(stream);
-      const chunks = [];
-      recorderRef.current = recorder;
-      recorder.addEventListener("dataavailable", (event) => {
-        if (event.data.size) chunks.push(event.data);
-      });
-      recorder.addEventListener("error", () => {
-        clearTimeout(recordingTimerRef.current);
-        setError("The recording failed. You can type your answer instead.");
-        stream.getTracks().forEach((track) => track.stop());
-        streamRef.current = null;
-        setRecording(false);
-      });
-      recorder.addEventListener("stop", async () => {
-        clearTimeout(recordingTimerRef.current);
-        stream.getTracks().forEach((track) => track.stop());
-        streamRef.current = null;
-        recorderRef.current = null;
-        setRecording(false);
-        const audioBlob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
-        if (!audioBlob.size) {
-          setError("No audio was recorded. Try again or type your answer.");
-          return;
-        }
-        if (audioBlob.size > 15 * 1024 * 1024) {
-          setError("That recording is over 15 MB. Record a shorter answer or type it instead.");
-          return;
-        }
-
-        const extension = audioBlob.type.includes("mp4") ? "mp4"
-          : audioBlob.type.includes("ogg") ? "ogg"
-            : audioBlob.type.includes("mpeg") ? "mp3" : "webm";
-        const body = new FormData();
-        body.append("audio", audioBlob, `answer.${extension}`);
-        setBusy(true);
-        setVoiceMessage("Transcribing your recording…");
-        try {
-          const result = await fetchJson(`/interview/sessions/${sessionId}/transcribe`, {
-            method: "POST",
-            body,
-          });
-          setAnswer((current) => current ? `${current} ${result.transcription}` : result.transcription);
-          setVoiceMessage("Transcript ready. Review or edit it before submitting.");
-        } catch (requestError) {
-          setVoiceMessage("");
-          setError(`${requestError.message} You can type your answer instead.`);
-        } finally {
-          setBusy(false);
-        }
-      }, { once: true });
-      recorder.start();
-      if (session?.stt_provider === "sarvam") {
-        recordingTimerRef.current = setTimeout(() => {
-          if (recorder.state === "recording") recorder.stop();
-        }, 25000);
-      }
-      setRecording(true);
-      setVoiceMessage(session?.stt_provider === "sarvam"
-        ? "Recording up to 25 seconds per clip. Record again to append more, or edit the transcript."
-        : "Recording. Stop when you have finished your answer.");
-    } catch {
-      setError("Microphone access was denied or unavailable. Check browser permissions or type your answer.");
-    }
-  };
-
-  const startPractice = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      const nextAttempt = await fetchJson(`/interview/sessions/${sessionId}/attempts`, {
-        method: "POST",
-      });
-      setAttempt(nextAttempt);
-      setQuestion(nextAttempt.current_question);
-      setAnswer("");
-      setReport(null);
-      setScoreChange(null);
-    } catch (requestError) {
-      setError(requestError.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const submitAnswer = async (event) => {
-    event.preventDefault();
-    if (!attempt || !question || !answer.trim()) return;
-    setBusy(true);
-    setError("");
-    const submittedAnswer = answer.trim();
-    const answeredQuestion = question.text;
-    try {
-      const result = await fetchJson(
-        `/interview/sessions/${sessionId}/attempts/${attempt.id}/answers`,
-        { method: "POST", body: JSON.stringify({ answer: submittedAnswer }) },
-      );
-      const answers = [
-        ...(attempt.answers || []),
-        {
-          question: answeredQuestion,
-          answer: submittedAnswer,
-          score: result.evaluation.score,
-          feedback: result.evaluation,
-        },
-      ];
-      setAnswer("");
-      if (result.completed) {
-        const oldScore = attempts.find((item) => item.status === "completed")?.score;
-        setScoreChange(oldScore == null ? null : result.report.score - oldScore);
-        setReport(result.report);
-        setAttempts((current) => [
-          { ...result.attempt, answers },
-          ...current.filter((item) => item.id !== result.attempt.id),
-        ]);
-        setAttempt(null);
-        setQuestion(null);
-      } else {
-        setAttempt({ ...attempt, answers, current_question_index: result.question_index });
-        setQuestion(result.question);
-      }
-    } catch (requestError) {
-      setError(requestError.message);
-    } finally {
-      setBusy(false);
-    }
-  };
+  useEffect(() => {
+    if (!scoring) return undefined;
+    const timer = setTimeout(() => {
+      fetchJson(`/interview/sessions/${sessionId}/attempts`).then(setAttempts).catch(() => {});
+    }, 2000);
+    return () => clearTimeout(timer);
+  }, [attempts, scoring, sessionId]);
 
   if (loading) {
     return <AppShell><p className="py-16 text-center text-sm text-slate-600">Loading your practice…</p></AppShell>;
@@ -244,7 +69,12 @@ export default function PracticePage() {
     );
   }
 
-  const completedAttempts = attempts.filter((item) => item.status === "completed");
+  const completed = attempts.filter((item) => item.status === "completed" && item.report);
+  const latestReport = completed[0];
+  const previousScore = completed.slice(1).find((item) => item.score != null)?.score;
+  const scoreChange = latestReport?.score != null && previousScore != null ? latestReport.score - previousScore : null;
+  const rejoinable = isRejoinable(latest);
+  const hasQuestions = session.questions.length > 0;
 
   return (
     <AppShell>
@@ -270,73 +100,60 @@ export default function PracticePage() {
 
       {error && <p role="alert" className="mb-5 text-sm font-medium text-red-700">{error}</p>}
 
-      {attempt && question ? (
-        <section className="grid gap-7 lg:grid-cols-[minmax(0,1fr)_280px]">
-          <div>
-            <p className="text-sm font-semibold text-slate-600">Round {attempt.attempt_number} · Question {attempt.current_question_index + 1} of {session.questions.length}</p>
-            <div className="mt-3 h-1.5 bg-slate-200"><div className="h-full bg-brand-600" style={{ width: `${((attempt.current_question_index + 1) / session.questions.length) * 100}%` }} /></div>
-            <ol className="mt-5 space-y-5">
-              {(attempt.answers || []).map((item, index) => <li key={`${attempt.id}-${index}`} className="border-l-2 border-emerald-500 pl-4">
-                <p className="text-xs font-semibold uppercase text-slate-500">Question {index + 1}</p>
-                <p className="mt-1 text-sm font-semibold text-slate-800">{item.question}</p>
-                <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-600">{item.answer}</p>
-                <AnswerFeedback feedback={item.feedback} />
-              </li>)}
-            </ol>
-            <form onSubmit={submitAnswer} className="mt-6 border-t border-slate-200 pt-5">
-              <p className="text-xs font-semibold uppercase tracking-wide text-brand-700">Question {attempt.current_question_index + 1}</p>
-              <h2 className="mt-2 text-lg font-semibold leading-7 text-slate-900">{question.text}</h2>
-              <div className="mt-4 flex flex-wrap gap-2">
-                <button type="button" onClick={playQuestion} disabled={busy || recording} className="btn-secondary">
-                  {busy && !recording ? "Preparing audio…" : "Listen to question"}
-                </button>
-                <button type="button" onClick={recordAnswer} disabled={busy} className={recording ? "btn-primary" : "btn-secondary"}>
-                  {recording ? "Stop and transcribe" : "Record answer"}
-                </button>
-              </div>
-              {voiceMessage && <p aria-live="polite" className="mt-2 text-sm text-slate-600">{voiceMessage}</p>}
-              <label htmlFor="practice-answer" className="sr-only">Your answer</label>
-              <textarea id="practice-answer" value={answer} onChange={(event) => setAnswer(event.target.value)} rows={5} maxLength={12000} required className="field-input mt-4 resize-y" placeholder="Structure your example: situation, task, action, and result…" />
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-                <span className="text-xs text-slate-500">{answer.length} / 12,000 characters</span>
-                <button type="submit" disabled={busy || !answer.trim()} className="btn-primary">{busy ? "Reviewing answer…" : "Submit answer"}</button>
-              </div>
-            </form>
-          </div>
-          <aside className="border-t border-slate-200 pt-4 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
-            <h2 className="text-sm font-semibold text-slate-900">Previous rounds</h2>
-            <AttemptHistory attempts={completedAttempts} />
-          </aside>
-        </section>
-      ) : report ? (
-        <section className="border-t border-slate-200 py-6">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <p className="text-sm font-semibold uppercase tracking-wide text-brand-700">Round complete</p>
-              <h2 className="mt-1 text-xl font-bold text-slate-900">Your next steps</h2>
-              <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">{report.summary}</p>
-              {scoreChange != null && <p className={`mt-2 text-sm font-semibold ${scoreChange >= 0 ? "text-emerald-700" : "text-amber-700"}`}>{scoreChange >= 0 ? "+" : ""}{scoreChange} points from your previous round</p>}
-            </div>
-            <p className="text-3xl font-bold tabular-nums text-slate-900">{report.score}<span className="text-sm font-medium text-slate-500"> / 100</span></p>
-          </div>
-          <div className="mt-5 grid gap-5 sm:grid-cols-3">
-            <InsightList title="What is working" items={report.strengths} />
-            <InsightList title="Practice next" items={report.growth_areas} />
-            <InsightList title="Action plan" items={report.next_steps} />
-          </div>
-          <RubricFeedback rubric={report.rubric} />
-          <button type="button" onClick={startPractice} disabled={busy} className="btn-primary mt-5">{busy ? "Opening practice…" : "Practice again"}</button>
-          <AttemptHistory attempts={completedAttempts} />
-        </section>
-      ) : (
-        <section className="border-y border-slate-200 py-6">
-          <h2 className="text-lg font-semibold text-slate-900">Your practice interview</h2>
-          <p className="mt-2 text-sm leading-6 text-slate-600">{session.questions.length} questions tailored to the role and your resume. Each answer receives specific feedback and a score to help you improve.</p>
-          <button type="button" onClick={startPractice} disabled={busy || !session.questions.length} className="btn-primary mt-5">{busy ? "Opening practice…" : "Start practice interview"}</button>
-          {session.questions.length === 0 && <p className="mt-3 text-sm text-amber-700">This session has no questions yet.</p>}
-          <AttemptHistory attempts={completedAttempts} />
-        </section>
-      )}
+      <section className="border-b border-slate-200 pb-6">
+        <h2 className="text-lg font-semibold text-slate-900">{rejoinable ? "Your interview was interrupted" : "Live interview"}</h2>
+        <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">
+          {rejoinable
+            ? "Your connection dropped. Rejoin within 2 minutes and the interviewer will continue where you left off."
+            : `A one-on-one video interview with an AI interviewer: ${session.questions.length} questions tailored to the role and your resume, with follow-up questions based on your answers.`}
+        </p>
+        {!rejoinable && <p className="mt-2 max-w-2xl text-xs leading-5 text-slate-500">{INTEGRITY_NOTICE}</p>}
+        {scoring
+          ? <p className="mt-5 text-sm font-semibold text-brand-700" aria-live="polite">Scoring your interview…</p>
+          : <Link to={`/practice/${sessionId}/live`} aria-disabled={!hasQuestions}
+            className={`btn-primary mt-5 ${hasQuestions ? "" : "pointer-events-none opacity-60"}`}>
+            {rejoinable ? "Rejoin interview" : completed.length ? "Start another interview" : "Start live interview"}
+          </Link>}
+        {!hasQuestions && <p className="mt-3 text-sm text-amber-700">This session has no questions yet.</p>}
+      </section>
+
+      {latestReport && <LatestReport attempt={latestReport} scoreChange={scoreChange} />}
+      <AttemptHistory attempts={completed.slice(1)} />
     </AppShell>
+  );
+}
+
+function LatestReport({ attempt, scoreChange }) {
+  const { report } = attempt;
+  return (
+    <section className="border-b border-slate-200 py-6">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <p className="text-sm font-semibold uppercase tracking-wide text-brand-700">Round {attempt.attempt_number} report</p>
+          <h2 className="mt-1 text-xl font-bold text-slate-900">Your next steps</h2>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">{report.summary}</p>
+          {scoreChange != null && <p className={`mt-2 text-sm font-semibold ${scoreChange >= 0 ? "text-emerald-700" : "text-amber-700"}`}>{scoreChange >= 0 ? "+" : ""}{scoreChange} points from your previous round</p>}
+        </div>
+        <p className="text-3xl font-bold tabular-nums text-slate-900">
+          {report.score == null ? <span className="text-base font-semibold text-slate-500">Not scored</span> : <>{report.score}<span className="text-sm font-medium text-slate-500"> / 100</span></>}
+        </p>
+      </div>
+      <div className="mt-5 grid gap-5 sm:grid-cols-3">
+        <InsightList title="What is working" items={report.strengths} />
+        <InsightList title="Practice next" items={report.growth_areas} />
+        <InsightList title="Action plan" items={report.next_steps} />
+      </div>
+      {report.rubric && <RubricFeedback rubric={report.rubric} />}
+      {attempt.answers?.length > 0 && <ol className="mt-6 space-y-5">
+        {attempt.answers.map((item, index) => <li key={index} className="border-l-2 border-emerald-500 pl-4">
+          <p className="text-xs font-semibold uppercase text-slate-500">Question {index + 1}</p>
+          <p className="mt-1 text-sm font-semibold text-slate-800">{item.question}</p>
+          <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-600">{item.answer}</p>
+          <AnswerFeedback feedback={item.feedback} />
+        </li>)}
+      </ol>}
+      <IntegritySummary integrity={report.integrity || attempt.live?.integrity} />
+      <TranscriptView transcript={attempt.live?.transcript} />
+    </section>
   );
 }

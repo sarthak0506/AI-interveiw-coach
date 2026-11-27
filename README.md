@@ -108,12 +108,16 @@ estimates role alignment, highlights strengths and learning gaps, and drafts
 editable interview questions. Create the session to get a candidate invite
 link.
 
-The student starts practice directly in the same signed-in workspace. They can
-listen to a question and record an answer; the transcript is editable before it
-is submitted for coaching. If audio capture or a configured speech provider is
-unavailable, students can answer by typing. Each answer receives a score and
-coaching notes; the final report gives next steps, and additional rounds are
-saved so the student can compare progress. Session data is scoped to the
+The student practices in a **live interview room** (Google Meet style): their
+camera on the left, the AI interviewer and a live transcript on the right, and
+subtitles for both speakers along the bottom. The interviewer greets them, asks
+the planned questions by voice, listens, asks up to two follow-up questions when
+an answer is vague, and moves on when it is complete. There is nothing to type.
+A working camera and microphone are required; a dropped call can be rejoined
+within 2 minutes and continues at the same question. After the call, each answer
+receives a score and coaching notes; the final report gives next steps, an
+**Integrity** section, and the full transcript, and additional rounds are saved
+so the student can compare progress. Session data is scoped to the
 account. Students can export or delete their account and practice data. Scores
 are educational estimates, not hiring decisions.
 
@@ -139,8 +143,8 @@ python test_tts_comparison.py     # needs a local Supertonic server + SARVAM_API
   export, and deletion
 3. **Phase 2** (done): transparent educational rubric, evidence notes, and
   dimension-level progress across practice rounds
-4. **Phase 3** (in progress): voice-enabled practice with editable
-  transcription and spoken question prompts
+4. **Phase 3** (done): live voice/video interview room (Pipecat over WebRTC)
+  with follow-up questions, live subtitles, integrity checks, and rejoin
 5. **Phase 4**: scheduling and study-plan reminders
 6. **Phase 5**: optional instructor sharing and cohort progress tools
 
@@ -156,8 +160,6 @@ only if `FALLBACK_API_KEY` is explicitly configured. Existing sessions also use 
 Upload a resume and either paste a job description or upload a JD file, then
 click **Generate questions with AI**. Pasted text takes precedence over the JD
 file. Review the generated questions and create the practice interview.
-Sarvam recordings stop after 25 seconds to stay within the short-audio REST
-limit; record another clip to append more to the editable answer.
 Local speech needs no API key after downloading the models. Provider free tiers/credits are account-dependent and limited; the app does not
 purchase credits or enforce a provider-side spending cap.
 
@@ -185,8 +187,8 @@ LOCAL_SPEECH_THREADS=2
 ```
 
 Visit http://localhost:5174. Upload a resume, paste the JD, generate questions,
-create the interview, then click **Start practice interview**. Use **Listen to
-question** and **Record answer**. Review the transcript before submitting.
+create the interview, then click **Start live interview**, allow the camera and
+microphone, and click **Join interview**. Use Chrome, Edge, or Firefox.
 AI generation/scoring still uses Gemini (`LLM_API_KEY`); local speech does not
 replace the LLM. `SARVAM_API_KEY` can remain blank. If populated, Sarvam is tried
 first; errors (including exhausted credits) fall back to the local models.
@@ -203,3 +205,35 @@ more disk space, memory, and processing time. Restart the script after changes.
 Gemini requests time out after `LLM_TIMEOUT_SECONDS` (25 seconds by default).
 If `FALLBACK_API_KEY` is set, the configured Groq model is used on failure; the
 default fallback is `openai/gpt-oss-20b`. Neither speech model needs these keys.
+
+## Live interview room
+
+The live interview runs as a [Pipecat](https://github.com/pipecat-ai/pipecat)
+pipeline inside the backend, connected to the browser with Pipecat's built-in
+peer-to-peer WebRTC (no Daily.co account needed on localhost):
+
+```
+mic/camera ──WebRTC──▶ Silero VAD + Smart Turn ─▶ Sarvam streaming STT (Whisper backup)
+                                             ─▶ Gemini (asks, follows up, moves on)
+                                             ─▶ Sarvam voice (Piper backup) ──WebRTC──▶ speaker
+camera frames (1–2 fps) ─▶ YOLO11n (phone, people) + MediaPipe Face Landmarker (face, gaze)
+                        ─▶ on-screen alerts + counts in the report
+```
+
+- **Turn-taking:** Smart Turn waits through thinking pauses; the student can
+  interrupt the interviewer.
+- **Integrity checks:** phone visible, another person, face not visible, looking
+  away for 3+ seconds, leaving the browser tab, camera off, and leaving the
+  call. Each episode counts once, shows an alert, and appears in the report.
+  Counts never change the score. Only counts and times are stored, never video
+  or images. Thresholds are `LIVE_*` settings in `backend/app/config.py`.
+- **Models:** `./run.sh` downloads `yolo11n.onnx` (Ultralytics) and
+  `face_landmarker.task` (Google MediaPipe) into `backend/models/vision/`.
+  Ultralytics YOLO is AGPL-3.0: fine for personal or open-source use; a closed
+  commercial product needs an Ultralytics licence or a swap to an
+  Apache-licensed detector (the detector lives behind `VisionAnalyzer` in
+  `backend/app/live/vision.py`).
+- **Limits:** one live interview at a time on this machine. Across networks
+  (not localhost) WebRTC will need STUN/TURN servers, which are not configured.
+- **Tests:** `cd backend && venv/bin/python -m unittest test_live_*` and
+  `cd frontend/hr-portal && npm test`.

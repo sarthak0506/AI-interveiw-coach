@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 
 import ProtectedRoute from "./components/ProtectedRoute";
@@ -7,6 +8,9 @@ import DashboardPage from "./pages/DashboardPage";
 import LoginPage from "./pages/LoginPage";
 import PracticePage from "./pages/PracticePage";
 import RegisterPage from "./pages/RegisterPage";
+
+// Pipecat (WebRTC) is only downloaded when a student opens the live interview.
+const LiveInterviewPage = lazy(() => import("./pages/LiveInterviewPage"));
 
 function HomeRedirect() {
   const { isAuthenticated } = useAuth();
@@ -23,6 +27,7 @@ export default function App() {
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/sessions/new" element={<CreateSessionPage />} />
         <Route path="/practice/:sessionId" element={<PracticePage />} />
+        <Route path="/practice/:sessionId/live" element={<Suspense fallback={<p className="py-16 text-center text-sm text-slate-600">Opening the interview room…</p>}><LiveInterviewPage /></Suspense>} />
       </Route>
       <Route path="*" element={<HomeRedirect />} />
     </Routes>
