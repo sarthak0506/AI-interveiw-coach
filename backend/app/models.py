@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import (
     Column,
+    Float,
     Integer,
     String,
     Text,
@@ -162,6 +163,7 @@ class PracticeAttempt(Base):
 
     session = relationship("InterviewSession", back_populates="practice_attempts")
     answers = relationship("PracticeAnswer", back_populates="attempt", order_by="PracticeAnswer.id")
+    live = relationship("LiveInterview", back_populates="attempt", uselist=False)
 
 
 class PracticeAnswer(Base):
@@ -177,3 +179,23 @@ class PracticeAnswer(Base):
     created_at = Column(DateTime(timezone=True), default=utcnow)
 
     attempt = relationship("PracticeAttempt", back_populates="answers")
+
+
+class LiveInterview(Base):
+    """Live (voice/video) state for one practice attempt. Never stores video."""
+
+    __tablename__ = "live_interviews"
+
+    attempt_id = Column(Integer, ForeignKey("practice_attempts.id"), primary_key=True)
+    status = Column(String, default="live", nullable=False)  # live | waiting_rejoin | ended
+    started_at = Column(DateTime(timezone=True), default=utcnow)
+    ended_at = Column(DateTime(timezone=True), nullable=True)
+    # completed | ended_by_student | time_up | disconnected
+    ended_reason = Column(String, nullable=True)
+    rejoin_deadline = Column(DateTime(timezone=True), nullable=True)
+    active_seconds = Column(Float, default=0.0, nullable=False)
+    question_index = Column(Integer, default=0, nullable=False)
+    transcript_json = Column(Text, default="[]", nullable=False)
+    integrity_json = Column(Text, default='{"counts": {}, "incidents": []}', nullable=False)
+
+    attempt = relationship("PracticeAttempt", back_populates="live")

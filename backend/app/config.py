@@ -40,6 +40,25 @@ class Settings(BaseSettings):
     local_tts_voice: str = "en_US-lessac-medium"
     local_speech_threads: int = 2
     vision_models_dir: str = "models/vision"
+
+    # Live interview room
+    live_rejoin_seconds: int = 120
+    live_seconds_per_question: int = 240
+    live_max_seconds: int = 1800
+    live_idle_seconds: float = 10.0
+    live_max_idle_checkins: int = 2
+    live_max_follow_ups: int = 2
+    live_vision_fps: float = 2.0
+    live_vision_fps_fallback: float = 1.0
+    live_phone_conf: float = 0.5
+    live_multi_people_seconds: float = 2.0
+    live_no_face_seconds: float = 3.0
+    live_look_away_seconds: float = 3.0
+    live_episode_end_seconds: float = 2.0
+    live_yaw_degrees: float = 25.0
+    live_pitch_degrees: float = 20.0
+    live_gaze_blendshape: float = 0.55
+    live_nudge_cooldown_seconds: float = 60.0
     api_port: int = 8001
     frontend_port: int = 5174
 

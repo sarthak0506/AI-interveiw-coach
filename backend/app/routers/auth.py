@@ -11,6 +11,7 @@ from app.models import (
     Candidate,
     InterviewSession,
     InviteAccess,
+    LiveInterview,
     PracticeAnswer,
     PracticeAttempt,
     PracticeConsent,
@@ -19,6 +20,7 @@ from app.models import (
     Transcript,
     User,
 )
+from app.routers.interview import live_block
 from app.schemas import Token, UserCreate, UserOut
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -104,6 +106,7 @@ def export_student_data(
                         "status": attempt.status,
                         "score": attempt.score,
                         "report": json.loads(attempt.report_json) if attempt.report_json else None,
+                        "live": live_block(attempt),
                         "answers": [
                             {
                                 "question": answer.question_text,
@@ -139,6 +142,9 @@ def delete_student_account(
 
     if attempt_ids:
         db.query(PracticeAnswer).filter(PracticeAnswer.attempt_id.in_(attempt_ids)).delete(
+            synchronize_session=False
+        )
+        db.query(LiveInterview).filter(LiveInterview.attempt_id.in_(attempt_ids)).delete(
             synchronize_session=False
         )
     if session_ids:

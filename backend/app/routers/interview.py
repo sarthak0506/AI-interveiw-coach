@@ -52,6 +52,19 @@ def _find_owned_session(session_id: int, db: Session, user: User) -> InterviewSe
     return session
 
 
+def live_block(attempt: PracticeAttempt) -> dict | None:
+    live = attempt.live
+    if live is None:
+        return None
+    return {
+        "status": live.status,
+        "ended_reason": live.ended_reason,
+        "rejoin_deadline": live.rejoin_deadline.isoformat() if live.rejoin_deadline else None,
+        "transcript": json.loads(live.transcript_json or "[]"),
+        "integrity": json.loads(live.integrity_json or '{"counts": {}, "incidents": []}'),
+    }
+
+
 def _attempt_result(attempt: PracticeAttempt, questions: list[Question]) -> dict:
     current_question = None
     if attempt.status == "in_progress" and attempt.current_question_index < len(questions):
@@ -65,6 +78,7 @@ def _attempt_result(attempt: PracticeAttempt, questions: list[Question]) -> dict
         "score": attempt.score,
         "report": json.loads(attempt.report_json) if attempt.report_json else None,
         "current_question": current_question,
+        "live": live_block(attempt),
         "answers": [
             {
                 "question": answer.question_text,
