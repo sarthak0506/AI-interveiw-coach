@@ -40,6 +40,15 @@ class LiveModelTests(unittest.TestCase):
         self.assertEqual(live["integrity"], {"counts": {}, "incidents": []})
         self.assertIsNone(_attempt_result(typed_attempt, [])["live"])
 
+    def test_live_block_marks_naive_deadline_as_utc(self):
+        from datetime import datetime
+        attempt = add_attempt(self.db, self.session)
+        self.db.add(LiveInterview(attempt_id=attempt.id, status="waiting_rejoin",
+                                  rejoin_deadline=datetime(2026, 11, 27, 19, 30, 52)))
+        self.db.commit()
+        self.db.refresh(attempt)
+        self.assertEqual(_attempt_result(attempt, [])["live"]["rejoin_deadline"], "2026-11-27T19:30:52+00:00")
+
     def test_delete_account_removes_live_rows(self):
         attempt = add_attempt(self.db, self.session)
         self.db.add(LiveInterview(attempt_id=attempt.id, status="ended"))

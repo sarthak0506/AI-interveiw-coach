@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { callReducer, initialCallState, isRejoinable } from "./callState";
+import { callReducer, describeIncidents, initialCallState, isRejoinable } from "./callState";
 
 const run = (actions, state = initialCallState) => actions.reduce(callReducer, state);
 
@@ -86,5 +86,21 @@ describe("isRejoinable", () => {
     expect(isRejoinable(attempt("waiting_rejoin", "2026-11-28T09:59:00+00:00"), now)).toBe(false);
     expect(isRejoinable(attempt("ended", "2026-11-28T10:01:00+00:00"), now)).toBe(false);
     expect(isRejoinable({ live: null }, now)).toBe(false);
+  });
+});
+
+describe("describeIncidents", () => {
+  it("lists each incident with its time in the interview and how long it lasted", () => {
+    const rows = describeIncidents({
+      counts: { looking_away: 1, left_call: 1 },
+      incidents: [
+        { type: "looking_away", start: 72.4, duration: 5.2 },
+        { type: "left_call", start: 130, duration: null },
+      ],
+    });
+    expect(rows).toEqual([
+      { label: "Looking away", at: "01:12", duration: "5s" },
+      { label: "Left the call", at: "02:10", duration: null },
+    ]);
   });
 });

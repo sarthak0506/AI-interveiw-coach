@@ -20,13 +20,10 @@ from pipecat.processors.frameworks.rtvi.frames import RTVIServerMessageFrame
 
 from app.config import settings
 from app.live.integrity import AlertEvent
+from app.live.interviewer import NUDGES
 from app.live.speech import local_stt_busy
 from app.live.state import LiveState, elapsed
 
-NUDGES = {
-    "phone_detected": "I can see a phone. Please put it away so we can continue.",
-    "multiple_people": "It looks like someone else is with you. Please make sure you're on your own for the interview.",
-}
 
 
 def alert_message(event: AlertEvent) -> dict:
@@ -78,7 +75,10 @@ class ProctorProcessor(FrameProcessor):
             self.bot_speaking = False
             await self._flush_nudges()
         elif isinstance(frame, InputImageRawFrame) and direction == FrameDirection.DOWNSTREAM:
+            # Consumed here: camera frames reaching the context aggregators would split
+            # the bot's replies into fragments in the LLM context.
             self._maybe_sample(frame)
+            return
         await self.push_frame(frame, direction)
 
     async def push_alert(self, event: AlertEvent) -> None:

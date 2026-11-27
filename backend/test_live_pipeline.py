@@ -8,13 +8,13 @@ from pipecat.pipeline.llm_switcher import LLMSwitcher
 from pipecat.pipeline.service_switcher import ServiceSwitcher, ServiceSwitcherStrategyFailover
 from pipecat.processors.frameworks.rtvi.frames import RTVIServerMessageFrame
 from pipecat.services.google.llm import GoogleLLMService
-from pipecat.services.sarvam.stt import SarvamSTTService
+from pipecat.services.sarvam.stt import SarvamRealtimeSTTService
 from pipecat.services.sarvam.tts import SarvamTTSService
 from pipecat.tests.utils import SleepFrame, run_test
 
 from app.config import settings
 from app.live import speech
-from app.live.bot import build_user_params
+from app.live.bot import build_user_params, connect_timed_out, reap_expired
 from app.live.integrity import FrameObservation
 from app.live.proctor import ProctorProcessor
 from app.live.transcript import BotSpeechCollector
@@ -44,7 +44,7 @@ class SpeechServiceTests(unittest.TestCase):
     def test_speech_services_fail_over(self):
         with patch.object(settings, "sarvam_api_key", "test-only"):
             stt, tts = speech.make_stt(), speech.make_tts()
-        for switcher, primary in ((stt, SarvamSTTService), (tts, SarvamTTSService)):
+        for switcher, primary in ((stt, SarvamRealtimeSTTService), (tts, SarvamTTSService)):
             self.assertIsInstance(switcher, ServiceSwitcher)
             self.assertIsInstance(switcher.strategy, ServiceSwitcherStrategyFailover)
             self.assertEqual(len(switcher.services), 2)
@@ -63,16 +63,64 @@ class SpeechServiceTests(unittest.TestCase):
         with patch.object(settings, "llm_api_key", "test-only"), patch.object(settings, "fallback_api_key", ""):
             self.assertIsInstance(speech.make_llm(), GoogleLLMService)
 
+    def test_failover_frames_switch_failing_sarvam_to_local(self):
+        with patch.object(settings, "sarvam_api_key", "test-only"):
+            stt, tts = speech.make_stt(), speech.make_tts()
+        sarvam_stt, whisper = stt.services
+        sarvam_tts, piper = tts.services
+
+        frames = speech.failover_frames([stt, tts], sarvam_stt)
+        self.assertEqual([f.service for f in frames], [whisper])
+        self.assertEqual([f.service for f in speech.failover_frames([stt, tts], sarvam_tts)], [piper])
+        self.assertEqual(speech.failover_frames([stt, tts], object()), [])
+
+    def test_realtime_stt_uses_pipeline_turns(self):
+        with patch.object(settings, "sarvam_api_key", "test-only"):
+            sarvam = speech.make_stt().services[0]
+        self.assertIsInstance(sarvam, SarvamRealtimeSTTService)
+        self.assertEqual(sarvam._endpointing, "manual")
+
     def test_next_llm_switches_away_from_failing_active_model(self):
         with patch.object(settings, "llm_api_key", "test-only"), patch.object(settings, "fallback_api_key", "test-only"):
             llm = speech.make_llm()
         gemini, groq = llm.services
-        self.assertIs(speech.next_llm(llm, gemini), groq)
-        self.assertIsNone(speech.next_llm(llm, groq))  # groq is not the active model
+        self.assertIs(speech.next_service(llm, gemini), groq)
+        self.assertIsNone(speech.next_service(llm, groq))  # groq is not the active model
 
         with patch.object(settings, "llm_api_key", "test-only"), patch.object(settings, "fallback_api_key", ""):
             single = speech.make_llm()
-        self.assertIsNone(speech.next_llm(single, single))
+        self.assertIsNone(speech.next_service(single, single))
+
+
+class LifecycleTests(unittest.IsolatedAsyncioTestCase):
+    def test_connect_watchdog(self):
+        self.assertTrue(connect_timed_out(started_at=0, now=31, connected=False))
+        self.assertFalse(connect_timed_out(started_at=0, now=29, connected=False))
+        self.assertFalse(connect_timed_out(started_at=0, now=500, connected=True))
+
+    async def test_reaper_survives_a_failing_save(self):
+        from app.live import state as live_state
+        from app.live.state import mark_disconnected
+        live_state.registry.clear()
+        self.addCleanup(live_state.registry.clear)
+        first = LiveState(attempt_id=1, session_id=1, user_id=1, questions=["Q"])
+        second = LiveState(attempt_id=2, session_id=2, user_id=1, questions=["Q"])
+        for item in (first, second):
+            live_state.registry[item.attempt_id] = item
+            mark_connected(item, 0)
+            mark_disconnected(item, 1)
+        scored = []
+
+        def save(item):
+            if item.attempt_id == 1:
+                raise RuntimeError("db locked")
+
+        with self.assertLogs("app.live.bot", level="ERROR"):
+            ended = await reap_expired(500, save=save, schedule=scored.append)
+
+        self.assertEqual(ended, [2])
+        self.assertEqual(scored, [2])
+        self.assertEqual((first.status, second.status), ("ended", "ended"))
 
 
 class TurnDetectionTests(unittest.TestCase):
@@ -110,9 +158,10 @@ class ProctorProcessorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(alerts[0].data["counts"], {"phone_detected": 1})
         self.assertEqual(sum(isinstance(f, TTSSpeakFrame) for f in down), 1)
 
-    async def test_proctor_never_blocks_frames(self):
+    async def test_proctor_consumes_camera_frames(self):
+        # Camera frames stop at the proctor so they never reach (and fragment) the LLM context.
         down, analyzer = await self.run_frames(FrameObservation(1, 1, 0.0, False))
-        self.assertEqual(sum(isinstance(f, InputImageRawFrame) for f in down), 6)
+        self.assertEqual(sum(isinstance(f, InputImageRawFrame) for f in down), 0)
         self.assertGreater(analyzer.calls, 0)
         self.assertFalse(any(isinstance(f, RTVIServerMessageFrame) for f in down))
 

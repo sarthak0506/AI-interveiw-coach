@@ -1,4 +1,4 @@
-import { INTEGRITY_LABELS } from "../live/callState";
+import { INTEGRITY_LABELS, describeIncidents } from "../live/callState";
 
 export function InsightList({ title, items }) {
   return <div><h3 className="text-sm font-semibold text-slate-800">{title}</h3>{items?.length ? <ul className="mt-2 space-y-1.5 text-sm leading-5 text-slate-600">{items.map((item) => <li key={item}>{item}</li>)}</ul> : <p className="mt-2 text-sm text-slate-500">No notes yet.</p>}</div>;
@@ -64,6 +64,12 @@ export function IntegritySummary({ integrity }) {
       : <ul className="mt-2 grid gap-1 text-sm text-slate-700 sm:grid-cols-2">
         {Object.entries(counts).map(([kind, count]) => <li key={kind} className="flex justify-between gap-3 border-b border-slate-100 py-1"><span>{INTEGRITY_LABELS[kind] || kind}</span><span className="font-semibold tabular-nums">{count}</span></li>)}
       </ul>}
+    {total > 0 && <details className="mt-2 text-sm">
+      <summary className="cursor-pointer text-xs font-semibold text-slate-600">When they happened</summary>
+      <ol className="mt-1 space-y-0.5 text-xs text-slate-600">
+        {describeIncidents(integrity).map((row, index) => <li key={index} className="tabular-nums">{row.at} · {row.label}{row.duration ? ` (${row.duration})` : ""}</li>)}
+      </ol>
+    </details>}
     <p className="mt-1 text-xs text-slate-500">Alerts are shown for transparency and do not change your score.</p>
   </div>;
 }

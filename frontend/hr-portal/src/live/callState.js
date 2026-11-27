@@ -31,6 +31,19 @@ export function isRejoinable(attempt, now = new Date()) {
   return attempt?.live?.status === "waiting_rejoin" && Boolean(deadline) && new Date(deadline) > now;
 }
 
+export function formatClock(seconds) {
+  const safe = Math.max(0, Math.floor(seconds || 0));
+  return `${String(Math.floor(safe / 60)).padStart(2, "0")}:${String(safe % 60).padStart(2, "0")}`;
+}
+
+export function describeIncidents(integrity) {
+  return (integrity?.incidents || []).map((incident) => ({
+    label: INTEGRITY_LABELS[incident.type] || incident.type,
+    at: formatClock(incident.start),
+    duration: incident.duration == null ? null : `${Math.round(incident.duration)}s`,
+  }));
+}
+
 let nextAlertId = 1;
 
 function appendLine(transcript, speaker, text) {

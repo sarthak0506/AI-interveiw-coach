@@ -6,7 +6,8 @@ from pipecat.pipeline.llm_switcher import LLMSwitcher
 from pipecat.pipeline.service_switcher import ServiceSwitcher, ServiceSwitcherStrategyFailover
 from pipecat.services.google.llm import GoogleLLMService
 from pipecat.services.piper.tts import PiperTTSService
-from pipecat.services.sarvam.stt import SarvamSTTService
+from pipecat.frames.frames import ManuallySwitchServiceFrame
+from pipecat.services.sarvam.stt import SarvamRealtimeSTTService
 from pipecat.services.sarvam.tts import SarvamTTSService
 from pipecat.services.whisper.stt import WhisperSTTService
 from pipecat.transcriptions.language import Language
@@ -80,13 +81,12 @@ def make_stt():
     local = SharedWhisperSTTService()
     if not settings.sarvam_api_key:
         return local
-    sarvam = SarvamSTTService(
+    # Realtime STT streams interim transcripts (word-by-word subtitles); "manual"
+    # endpointing keeps our Silero VAD + Smart Turn in charge of turn boundaries.
+    sarvam = SarvamRealtimeSTTService(
         api_key=settings.sarvam_api_key,
-        mode="transcribe",
-        settings=SarvamSTTService.Settings(
-            model=settings.sarvam_stt_model,
-            language=_language(settings.sarvam_target_language, Language.EN_IN),
-        ),
+        endpointing="manual",
+        settings=SarvamRealtimeSTTService.Settings(language=_language(settings.sarvam_target_language, Language.EN_IN)),
     )
     return _failover([sarvam, local])
 
@@ -125,10 +125,23 @@ def make_llm():
     return LLMSwitcher(llms=[gemini, groq], strategy_type=ServiceSwitcherStrategyFailover)
 
 
-def next_llm(llm, failed):
-    """The backup model to switch to when the active one errors (503s and timeouts
-    don't make Pipecat's failover strategy switch on its own), or None."""
-    if not isinstance(llm, ServiceSwitcher) or llm.strategy.active_service is not failed:
+def next_service(switcher, failed):
+    """The backup to switch to when the active service errors, or None.
+
+    Pipecat's failover strategy only switches for permanent errors (auth, invalid
+    request); quota, rate-limit, 5xx, timeouts and dropped sockets leave the
+    service "usable", so the live bot switches explicitly.
+    """
+    if not isinstance(switcher, ServiceSwitcher) or switcher.strategy.active_service is not failed:
         return None
-    others = [service for service in llm.services if service is not failed]
+    others = [service for service in switcher.services if service is not failed]
     return others[0] if others else None
+
+
+def failover_frames(switchers, failed) -> list[ManuallySwitchServiceFrame]:
+    frames = []
+    for switcher in switchers:
+        backup = next_service(switcher, failed)
+        if backup is not None:
+            frames.append(ManuallySwitchServiceFrame(service=backup))
+    return frames

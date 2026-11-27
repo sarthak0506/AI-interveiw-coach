@@ -5,10 +5,8 @@ import {
 } from "@pipecat-ai/client-react";
 import { useEffect, useRef, useState } from "react";
 
-function formatTime(seconds) {
-  const safe = Math.max(0, Math.floor(seconds || 0));
-  return `${String(Math.floor(safe / 60)).padStart(2, "0")}:${String(safe % 60).padStart(2, "0")}`;
-}
+import { formatClock as formatTime } from "./callState";
+
 
 function useCallClock(progress) {
   const [extra, setExtra] = useState(0);
@@ -121,7 +119,7 @@ export default function CallRoom({ call, dispatch, connecting, onEnd, ending, re
         <RoundButton label={captions ? "Hide captions" : "Show captions"} active={captions} onClick={() => setCaptions((value) => !value)}>
           <span className="text-xs font-bold">CC</span>
         </RoundButton>
-        <button type="button" onClick={onEnd} disabled={ending}
+        <button type="button" onClick={onEnd} disabled={ending || connecting}
           className="h-12 rounded-full bg-red-600 px-6 text-sm font-semibold text-white transition hover:bg-red-500 disabled:opacity-60">
           {ending ? "Ending…" : "End interview"}
         </button>

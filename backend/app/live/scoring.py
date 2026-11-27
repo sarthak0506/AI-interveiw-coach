@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.agents.coach import InterviewCoach, fallback_report
 from app.agents.llm import get_llm
 from app.live.state import TranscriptEntry
-from app.models import PracticeAnswer, PracticeAttempt
+from app.models import LiveInterview, PracticeAnswer, PracticeAttempt
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +39,19 @@ def group_answers(transcript: list[TranscriptEntry], questions: list[str]) -> li
             answer += f"\n\nFollow-up: {' '.join(bot)}\nAnswer: {' '.join(candidate)}"
         groups.append({"index": index, "question": question, "answer": answer})
     return groups
+
+
+def stuck_attempt_ids(db: Session) -> list[int]:
+    """Live attempts that ended but never finished scoring (e.g. the backend restarted)."""
+    rows = (
+        db.query(PracticeAttempt.id, PracticeAttempt.status, LiveInterview.status)
+        .join(LiveInterview, LiveInterview.attempt_id == PracticeAttempt.id)
+        .all()
+    )
+    return [
+        attempt_id for attempt_id, attempt_status, live_status in rows
+        if attempt_status == "scoring" or (attempt_status == "in_progress" and live_status == "ended")
+    ]
 
 
 def _empty_report(summary: str, prompt: str) -> dict:

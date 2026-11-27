@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest.mock import AsyncMock, MagicMock
 
-from app.live.scoring import group_answers, score_live_attempt
+from app.live.scoring import group_answers, score_live_attempt, stuck_attempt_ids
 from app.live.state import TranscriptEntry
 from app.models import LiveInterview, PracticeAnswer
 from live_test_utils import add_attempt, make_db, seed_session
@@ -68,6 +68,18 @@ class ScoreLiveAttemptTests(unittest.IsolatedAsyncioTestCase):
     def report(self):
         self.db.refresh(self.attempt)
         return json.loads(self.attempt.report_json)
+
+    async def test_stuck_attempts_found(self):
+        self.attempt.status = "scoring"
+        self.add_live([])
+        ended_unscored = add_attempt(self.db, self.session, status="in_progress", number=2)
+        self.db.add(LiveInterview(attempt_id=ended_unscored.id, status="ended"))
+        still_live = add_attempt(self.db, self.session, status="in_progress", number=3)
+        self.db.add(LiveInterview(attempt_id=still_live.id, status="waiting_rejoin"))
+        add_attempt(self.db, self.session, status="in_progress", number=4)  # typed round
+        self.db.commit()
+
+        self.assertEqual(sorted(stuck_attempt_ids(self.db)), sorted([self.attempt.id, ended_unscored.id]))
 
     async def test_zero_answers_no_llm_call(self):
         self.add_live([entry("bot", "Hello, first question?", 0)])

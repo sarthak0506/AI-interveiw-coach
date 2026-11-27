@@ -120,6 +120,10 @@ def time_up_note() -> str:
     return "Time is up. Thank the candidate, close the interview, and call end_interview."
 
 
+NUDGES = {
+    "phone_detected": "I can see a phone. Please put it away so we can continue.",
+    "multiple_people": "It looks like someone else is with you. Please make sure you're on your own for the interview.",
+}
 LLM_APOLOGY = "Sorry, I'm having a little trouble connecting. Give me a moment."
 LLM_GIVE_UP = (
     "I'm sorry, I can't continue the interview right now because of a connection problem. "
@@ -134,3 +138,11 @@ def llm_failure_action(failures: int) -> tuple[str, float]:
     if failures <= 4:
         return "apologize", 8.0
     return "give_up", 0.0
+
+
+def strip_system_lines(text: str) -> str:
+    """Remove proctor nudges and connection apologies from a spoken bot line, so they
+    are neither counted as follow-ups nor scored as interview questions."""
+    for line in (*NUDGES.values(), LLM_APOLOGY, LLM_GIVE_UP):
+        text = text.replace(line, " ")
+    return " ".join(text.split())

@@ -10,6 +10,7 @@ from app.live.interviewer import (
     idle_note,
     note_bot_turn,
     rejoin_note,
+    strip_system_lines,
     time_up_note,
 )
 from app.live.state import LiveState, TranscriptEntry
@@ -94,6 +95,12 @@ class InterviewerTests(unittest.TestCase):
         handle_next_question(state)
         self.assertIn("question 2: Why this team?", rejoin_note(state))
         self.assertIn("call end_interview", time_up_note())
+
+    def test_strip_system_lines(self):
+        from app.live.interviewer import LLM_APOLOGY, NUDGES
+        self.assertEqual(strip_system_lines(NUDGES["phone_detected"]), "")
+        self.assertEqual(strip_system_lines(f"{LLM_APOLOGY} Thanks. Why that design?"), "Thanks. Why that design?")
+        self.assertEqual(strip_system_lines("Tell me about RAG."), "Tell me about RAG.")
 
     def test_llm_failure_action_escalates(self):
         actions = [llm_failure_action(n) for n in range(1, 7)]

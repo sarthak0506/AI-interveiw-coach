@@ -10,7 +10,6 @@ from pipecat.frames.frames import (
     FunctionCallResultProperties,
     LLMMessagesAppendFrame,
     LLMRunFrame,
-    ManuallySwitchServiceFrame,
     TTSSpeakFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline
@@ -39,14 +38,17 @@ from app.live.interviewer import (
     llm_failure_action,
     note_bot_turn,
     rejoin_note,
+    strip_system_lines,
     time_up_note,
 )
 from app.live.proctor import ProctorProcessor, alert_message
 from app.live.transcript import BotSpeechCollector
 from app.live.scoring import score_live_attempt
-from app.live.speech import make_llm, make_stt, make_tts, next_llm, on_fallback, remove_fallback_listener
+from app.live.speech import failover_frames, make_llm, make_stt, make_tts, on_fallback, remove_fallback_listener
 from app.live.state import (
     LiveState,
+    end_state as _end_state,
+    expired_states,
     TranscriptEntry,
     elapsed,
     end_state,
@@ -59,6 +61,7 @@ from app.live.vision import VisionAnalyzer
 
 logger = logging.getLogger(__name__)
 NOTE_PREFIX = "[Interview system note, not said by the candidate] "
+CONNECT_TIMEOUT_SECONDS = 30.0
 active_workers: dict[int, PipelineWorker] = {}
 _scoring_started: set[int] = set()
 
@@ -72,12 +75,36 @@ def build_user_params() -> LLMUserAggregatorParams:
     )
 
 
+def connect_timed_out(started_at: float, now: float, connected: bool) -> bool:
+    """A pipeline whose browser never connected must not hold the server forever."""
+    return not connected and now - started_at > CONNECT_TIMEOUT_SECONDS
+
+
+async def reap_expired(now: float, save=None, schedule=None) -> list[int]:
+    """End interviews whose rejoin window passed and score them; one failure never stops the rest."""
+    save = save or _save_state
+    schedule = schedule or schedule_scoring
+    ended = []
+    for state in expired_states(now):
+        _end_state(state, "disconnected", now)
+        try:
+            await asyncio.to_thread(save, state)
+            schedule(state.attempt_id)
+            ended.append(state.attempt_id)
+        except Exception:
+            logger.exception("Could not finish expired live interview %s", state.attempt_id)
+    return ended
+
+
 def save(state: LiveState) -> None:
     db = SessionLocal()
     try:
         persist(db, state)
     finally:
         db.close()
+
+
+_save_state = save
 
 
 def schedule_scoring(attempt_id: int) -> None:
@@ -127,6 +154,9 @@ async def run_live_bot(connection, state: LiveState) -> None:
     flags = {"connected": False, "moved_on": False, "ending": False, "limit_noted": -1, "llm_failures": 0}
 
     async def on_bot_line(text: str) -> None:
+        text = strip_system_lines(text)
+        if not text:
+            return
         flags["llm_failures"] = 0
         previous = state.transcript[-1].speaker if state.transcript else None
         if flags["moved_on"]:
@@ -140,8 +170,9 @@ async def run_live_bot(connection, state: LiveState) -> None:
             flags["limit_noted"] = state.question_index
         await asyncio.to_thread(save, state)
 
+    stt, tts = make_stt(), make_tts()
     pipeline = Pipeline([
-        transport.input(), proctor, make_stt(), aggregators.user(), llm, make_tts(),
+        transport.input(), proctor, stt, aggregators.user(), llm, tts,
         transport.output(), BotSpeechCollector(on_bot_line), aggregators.assistant(),
     ])
     worker = PipelineWorker(pipeline, params=PipelineParams(), idle_timeout_secs=None)
@@ -188,8 +219,13 @@ async def run_live_bot(connection, state: LiveState) -> None:
 
     async def ticker() -> None:
         time_up_at = None
+        started_at = time.monotonic()
         while True:
             await asyncio.sleep(5)
+            if connect_timed_out(started_at, time.monotonic(), flags["connected"]):
+                logger.warning("Live interview %s: browser never connected; stopping", state.attempt_id)
+                await worker.cancel()
+                return
             if not flags["connected"]:
                 continue
             await send_progress()
@@ -211,13 +247,16 @@ async def run_live_bot(connection, state: LiveState) -> None:
 
     @worker.event_handler("on_pipeline_error")
     async def on_pipeline_error(worker_, frame) -> None:
-        # A busy or failing LLM (e.g. Gemini 503) must not leave the student in silence.
-        if flags["ending"] or not isinstance(getattr(frame, "processor", None), LLMService):
+        # Quota, 5xx, timeouts and dropped sockets don't make Pipecat fail over by
+        # itself: switch the failing service (Sarvam speech or the LLM) to its backup.
+        failed = getattr(frame, "processor", None)
+        switches = failover_frames([stt, tts, llm], failed)
+        for switch in switches:
+            logger.warning("Live interview switching %s to %s", failed.name, switch.service.name)
+        if switches:
+            await worker.queue_frames(switches)
+        if flags["ending"] or not isinstance(failed, LLMService):
             return
-        backup = next_llm(llm, frame.processor)
-        if backup is not None:
-            logger.warning("Live interview LLM switching to %s", backup.name)
-            await worker.queue_frame(ManuallySwitchServiceFrame(service=backup))
         flags["llm_failures"] += 1
         action, delay = llm_failure_action(flags["llm_failures"])
         logger.warning("Live interview LLM failure %s: %s", flags["llm_failures"], action)

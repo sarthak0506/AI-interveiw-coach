@@ -59,7 +59,11 @@ def live_block(attempt: PracticeAttempt) -> dict | None:
     return {
         "status": live.status,
         "ended_reason": live.ended_reason,
-        "rejoin_deadline": live.rejoin_deadline.isoformat() if live.rejoin_deadline else None,
+        # SQLite drops the offset; the value was written as UTC.
+        "rejoin_deadline": (
+            (live.rejoin_deadline if live.rejoin_deadline.tzinfo else live.rejoin_deadline.replace(tzinfo=timezone.utc)).isoformat()
+            if live.rejoin_deadline else None
+        ),
         "transcript": json.loads(live.transcript_json or "[]"),
         "integrity": json.loads(live.integrity_json or '{"counts": {}, "incidents": []}'),
     }
