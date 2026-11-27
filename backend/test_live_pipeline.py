@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from pipecat.audio.vad.silero import SileroVADAnalyzer
-from pipecat.frames.frames import InputImageRawFrame, TTSSpeakFrame
+from pipecat.frames.frames import BotStartedSpeakingFrame, BotStoppedSpeakingFrame, InputImageRawFrame, TTSSpeakFrame, TTSTextFrame
 from pipecat.pipeline.llm_switcher import LLMSwitcher
 from pipecat.pipeline.service_switcher import ServiceSwitcher, ServiceSwitcherStrategyFailover
 from pipecat.processors.frameworks.rtvi.frames import RTVIServerMessageFrame
@@ -17,6 +17,7 @@ from app.live import speech
 from app.live.bot import build_user_params
 from app.live.integrity import FrameObservation
 from app.live.proctor import ProctorProcessor
+from app.live.transcript import BotSpeechCollector
 from app.live.state import LiveState, mark_connected
 
 
@@ -62,6 +63,17 @@ class SpeechServiceTests(unittest.TestCase):
         with patch.object(settings, "llm_api_key", "test-only"), patch.object(settings, "fallback_api_key", ""):
             self.assertIsInstance(speech.make_llm(), GoogleLLMService)
 
+    def test_next_llm_switches_away_from_failing_active_model(self):
+        with patch.object(settings, "llm_api_key", "test-only"), patch.object(settings, "fallback_api_key", "test-only"):
+            llm = speech.make_llm()
+        gemini, groq = llm.services
+        self.assertIs(speech.next_llm(llm, gemini), groq)
+        self.assertIsNone(speech.next_llm(llm, groq))  # groq is not the active model
+
+        with patch.object(settings, "llm_api_key", "test-only"), patch.object(settings, "fallback_api_key", ""):
+            single = speech.make_llm()
+        self.assertIsNone(speech.next_llm(single, single))
+
 
 class TurnDetectionTests(unittest.TestCase):
     def test_turn_detection_uses_smart_turn(self):
@@ -103,6 +115,30 @@ class ProctorProcessorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum(isinstance(f, InputImageRawFrame) for f in down), 6)
         self.assertGreater(analyzer.calls, 0)
         self.assertFalse(any(isinstance(f, RTVIServerMessageFrame) for f in down))
+
+
+class BotSpeechCollectorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_collects_spoken_words_into_one_line_per_turn(self):
+        lines = []
+
+        async def on_line(text):
+            lines.append(text)
+
+        frames = [
+            BotStartedSpeakingFrame(),
+            TTSTextFrame(text="Hello", text_type="word"), TTSTextFrame(text="there.", text_type="word"),
+            BotStoppedSpeakingFrame(),  # may overtake the queued words; the flush waits
+            SleepFrame(sleep=0.2),
+            BotStartedSpeakingFrame(),
+            TTSTextFrame(text="Next", text_type="word"), TTSTextFrame(text="question?", text_type="word"),
+            SleepFrame(sleep=0.05),
+            BotStoppedSpeakingFrame(),
+            SleepFrame(sleep=0.2),
+        ]
+        down, _ = await run_test(BotSpeechCollector(on_line, flush_delay=0.1), frames_to_send=frames)
+
+        self.assertEqual(lines, ["Hello there.", "Next question?"])
+        self.assertEqual(sum(isinstance(f, TTSTextFrame) for f in down), 4)
 
 
 if __name__ == "__main__":

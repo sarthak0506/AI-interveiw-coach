@@ -6,16 +6,21 @@ from app.live.interviewer import (
     follow_up_limit_note,
     handle_end_interview,
     handle_next_question,
+    llm_failure_action,
     idle_note,
     note_bot_turn,
     rejoin_note,
     time_up_note,
 )
-from app.live.state import LiveState
+from app.live.state import LiveState, TranscriptEntry
 
 
 def make_state(questions=("Tell me about RAG.", "Why this team?")):
     return LiveState(attempt_id=1, session_id=1, user_id=1, questions=list(questions))
+
+
+def answer(state, text="An answer."):
+    state.transcript.append(TranscriptEntry("candidate", text, 1.0, state.question_index))
 
 
 class InterviewerTests(unittest.TestCase):
@@ -32,10 +37,31 @@ class InterviewerTests(unittest.TestCase):
         state = make_state()
         state.follow_ups = 2
         state.idle_checkins = 1
-        self.assertEqual(handle_next_question(state), {"question_number": 2, "question": "Why this team?"})
+        answer(state)
+        self.assertEqual(handle_next_question(state), {
+            "question_number": 2,
+            "question": "Why this team?",
+            "instruction": "You have moved on. Ask this question now, in your own words. "
+                           "Do not ask any more follow-ups about the previous question.",
+        })
         self.assertEqual((state.question_index, state.follow_ups, state.idle_checkins), (1, 0, 0))
+        answer(state)
         self.assertEqual(handle_next_question(state), {"no_more_questions": True})
         self.assertEqual(state.question_index, 1)
+
+    def test_next_question_waits_for_an_answer(self):
+        state = make_state()
+        result = handle_next_question(state)
+        self.assertIn("has not answered", result["error"])
+        self.assertEqual(state.question_index, 0)
+        state.idle_checkins = 2  # both silence check-ins used: moving on is allowed
+        self.assertEqual(handle_next_question(state)["question_number"], 2)
+
+    def test_prompt_says_question_one_is_current(self):
+        prompt = build_system_prompt("JD", "CV", ["Q1", "Q2"])
+        self.assertIn("Question 1 is already the current question", prompt)
+        self.assertIn("Do not call next_question just because the candidate is silent", prompt)
+        self.assertIn("Only call next_question when you are done with the current question", prompt)
 
     def test_follow_up_limit_note(self):
         state = make_state()
@@ -47,6 +73,7 @@ class InterviewerTests(unittest.TestCase):
             "You have asked the maximum follow-ups for this question. "
             "Briefly acknowledge the answer and call next_question now.",
         )
+        answer(state)
         handle_next_question(state)
         self.assertIsNone(follow_up_limit_note(state))
 
@@ -63,9 +90,18 @@ class InterviewerTests(unittest.TestCase):
 
     def test_rejoin_and_time_up_notes(self):
         state = make_state()
+        answer(state)
         handle_next_question(state)
         self.assertIn("question 2: Why this team?", rejoin_note(state))
         self.assertIn("call end_interview", time_up_note())
+
+    def test_llm_failure_action_escalates(self):
+        actions = [llm_failure_action(n) for n in range(1, 7)]
+        self.assertEqual(actions, [
+            ("retry", 2.0), ("retry", 2.0),
+            ("apologize", 8.0), ("apologize", 8.0),
+            ("give_up", 0.0), ("give_up", 0.0),
+        ])
 
 
 if __name__ == "__main__":

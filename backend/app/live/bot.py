@@ -10,6 +10,8 @@ from pipecat.frames.frames import (
     FunctionCallResultProperties,
     LLMMessagesAppendFrame,
     LLMRunFrame,
+    ManuallySwitchServiceFrame,
+    TTSSpeakFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
@@ -19,7 +21,7 @@ from pipecat.processors.aggregators.llm_response_universal import (
     LLMUserAggregatorParams,
 )
 from pipecat.processors.frameworks.rtvi.frames import RTVIServerMessageFrame
-from pipecat.services.llm_service import FunctionCallParams
+from pipecat.services.llm_service import FunctionCallParams, LLMService
 from pipecat.transports.base_transport import TransportParams, VideoInSourceParams
 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 from pipecat.workers.runner import WorkerRunner
@@ -27,18 +29,22 @@ from pipecat.workers.runner import WorkerRunner
 from app.config import settings
 from app.database import SessionLocal
 from app.live.interviewer import (
+    LLM_APOLOGY,
+    LLM_GIVE_UP,
     TOOLS,
     follow_up_limit_note,
     handle_end_interview,
     handle_next_question,
     idle_note,
+    llm_failure_action,
     note_bot_turn,
     rejoin_note,
     time_up_note,
 )
 from app.live.proctor import ProctorProcessor, alert_message
+from app.live.transcript import BotSpeechCollector
 from app.live.scoring import score_live_attempt
-from app.live.speech import make_llm, make_stt, make_tts, on_fallback, remove_fallback_listener
+from app.live.speech import make_llm, make_stt, make_tts, next_llm, on_fallback, remove_fallback_listener
 from app.live.state import (
     LiveState,
     TranscriptEntry,
@@ -118,14 +124,29 @@ async def run_live_bot(connection, state: LiveState) -> None:
     context = LLMContext(messages=list(state.messages), tools=TOOLS)
     aggregators = LLMContextAggregatorPair(context, user_params=build_user_params())
     proctor = ProctorProcessor(state, analyzer, on_alert=lambda event: asyncio.to_thread(save, state))
+    flags = {"connected": False, "moved_on": False, "ending": False, "limit_noted": -1, "llm_failures": 0}
+
+    async def on_bot_line(text: str) -> None:
+        flags["llm_failures"] = 0
+        previous = state.transcript[-1].speaker if state.transcript else None
+        if flags["moved_on"]:
+            flags["moved_on"] = False
+        elif previous == "candidate":
+            note_bot_turn(state)
+        state.transcript.append(TranscriptEntry("bot", text, now_t(), state.question_index))
+        limit = follow_up_limit_note(state)
+        if limit and flags["limit_noted"] != state.question_index:
+            context.add_message(_note(limit))
+            flags["limit_noted"] = state.question_index
+        await asyncio.to_thread(save, state)
+
     pipeline = Pipeline([
         transport.input(), proctor, make_stt(), aggregators.user(), llm, make_tts(),
-        transport.output(), aggregators.assistant(),
+        transport.output(), BotSpeechCollector(on_bot_line), aggregators.assistant(),
     ])
     worker = PipelineWorker(pipeline, params=PipelineParams(), idle_timeout_secs=None)
     active_workers[state.attempt_id] = worker
     on_fallback(proctor.use_fallback_rate)
-    flags = {"connected": False, "moved_on": False, "ending": False, "limit_noted": -1}
     rejoining = bool(state.transcript)
 
     def now_t() -> float:
@@ -183,6 +204,33 @@ async def run_live_bot(connection, state: LiveState) -> None:
                 flags["ending"] = True
                 await end_live(state)
 
+    async def retry_llm(delay: float) -> None:
+        await asyncio.sleep(delay)
+        if not flags["ending"]:
+            await worker.queue_frame(LLMRunFrame())
+
+    @worker.event_handler("on_pipeline_error")
+    async def on_pipeline_error(worker_, frame) -> None:
+        # A busy or failing LLM (e.g. Gemini 503) must not leave the student in silence.
+        if flags["ending"] or not isinstance(getattr(frame, "processor", None), LLMService):
+            return
+        backup = next_llm(llm, frame.processor)
+        if backup is not None:
+            logger.warning("Live interview LLM switching to %s", backup.name)
+            await worker.queue_frame(ManuallySwitchServiceFrame(service=backup))
+        flags["llm_failures"] += 1
+        action, delay = llm_failure_action(flags["llm_failures"])
+        logger.warning("Live interview LLM failure %s: %s", flags["llm_failures"], action)
+        if action == "give_up":
+            flags["ending"] = True
+            state.ended_reason = state.ended_reason or "error"
+            await worker.queue_frame(TTSSpeakFrame(LLM_GIVE_UP))
+            asyncio.get_running_loop().create_task(finish_after_speech())
+            return
+        if action == "apologize":
+            await worker.queue_frame(TTSSpeakFrame(LLM_APOLOGY))
+        asyncio.get_running_loop().create_task(retry_llm(delay))
+
     @transport.event_handler("on_client_connected")
     async def on_connected(transport, client) -> None:
         flags["connected"] = True
@@ -226,23 +274,6 @@ async def run_live_bot(connection, state: LiveState) -> None:
         note = idle_note(state)
         if note:
             await worker.queue_frame(LLMMessagesAppendFrame(messages=[_note(note)], run_llm=True))
-
-    @aggregators.assistant().event_handler("on_assistant_turn_stopped")
-    async def on_bot_turn(aggregator, message) -> None:
-        text = (message.content or "").strip() if isinstance(message.content, str) else ""
-        if not text:
-            return
-        previous = state.transcript[-1].speaker if state.transcript else None
-        if flags["moved_on"]:
-            flags["moved_on"] = False
-        elif previous == "candidate":
-            note_bot_turn(state)
-        state.transcript.append(TranscriptEntry("bot", text, now_t(), state.question_index))
-        limit = follow_up_limit_note(state)
-        if limit and flags["limit_noted"] != state.question_index:
-            context.add_message(_note(limit))
-            flags["limit_noted"] = state.question_index
-        save(state)
 
     ticker_task = asyncio.get_running_loop().create_task(ticker())
     try:

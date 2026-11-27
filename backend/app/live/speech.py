@@ -123,3 +123,12 @@ def make_llm():
         settings=GroqLLMService.Settings(model=settings.fallback_model),
     )
     return LLMSwitcher(llms=[gemini, groq], strategy_type=ServiceSwitcherStrategyFailover)
+
+
+def next_llm(llm, failed):
+    """The backup model to switch to when the active one errors (503s and timeouts
+    don't make Pipecat's failover strategy switch on its own), or None."""
+    if not isinstance(llm, ServiceSwitcher) or llm.strategy.active_service is not failed:
+        return None
+    others = [service for service in llm.services if service is not failed]
+    return others[0] if others else None
