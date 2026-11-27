@@ -1,8 +1,8 @@
 """What the live interviewer is told, and the two tools it uses to move through the plan."""
 import json
 
-from pipecat.adapters.schemas.function_schema import FunctionSchema
-from pipecat.adapters.schemas.tools_schema import ToolsSchema
+from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
+from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
 
 from app.agents.coach import MAX_CONTEXT_CHARS
 from app.config import settings
