@@ -1,9 +1,13 @@
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+export const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
 
 let accessToken = null;
 
 export function setApiToken(token) {
   accessToken = token;
+}
+
+export function getApiToken() {
+  return accessToken;
 }
 
 export async function fetchJson(path, options = {}) {
