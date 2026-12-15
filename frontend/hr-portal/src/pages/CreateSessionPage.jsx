@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 
 import { fetchJson } from "../api/client";
 import AppShell from "../components/AppShell";
+import MatchOverview from "../components/MatchOverview";
 
 const emptyQuestion = () => ({
   id: crypto.randomUUID(),
@@ -193,22 +194,8 @@ export default function CreateSessionPage() {
               <p className="text-sm text-slate-500">PDF, DOCX, or TXT; 8 MB max per file.</p>
             </div>
             {analysis && (
-              <div className="sm:col-span-2 border-y border-slate-200 py-5">
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div>
-                    <p className="text-sm font-semibold uppercase tracking-wide text-brand-700">Resume and role match</p>
-                    <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-700">{analysis.summary}</p>
-                  </div>
-                  <div className="min-w-24 text-right">
-                    <span className="text-3xl font-bold tabular-nums text-slate-900">{analysis.score}</span>
-                    <span className="text-sm text-slate-500"> / 100</span>
-                  </div>
-                </div>
-                <div className="mt-4 grid gap-5 md:grid-cols-3">
-                  <InsightList title="Relevant strengths" items={analysis.strengths} />
-                  <InsightList title="Skills to build" items={analysis.gaps} />
-                  <InsightList title="Study plan" items={analysis.study_plan} />
-                </div>
+              <div className="sm:col-span-2">
+                <MatchOverview score={analysis.score} report={analysis} />
               </div>
             )}
             <div className="sm:col-span-2">
@@ -302,20 +289,5 @@ export default function CreateSessionPage() {
         </div>
       </form>
     </AppShell>
-  );
-}
-
-function InsightList({ title, items }) {
-  return (
-    <div>
-      <h3 className="text-sm font-semibold text-slate-800">{title}</h3>
-      {items?.length ? (
-        <ul className="mt-2 space-y-1.5 text-sm leading-5 text-slate-600">
-          {items.map((item) => <li key={item}>{item}</li>)}
-        </ul>
-      ) : (
-        <p className="mt-2 text-sm text-slate-500">No clear evidence found in these documents.</p>
-      )}
-    </div>
   );
 }

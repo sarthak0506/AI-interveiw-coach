@@ -3,14 +3,8 @@ import { Link, useParams } from "react-router-dom";
 
 import { fetchJson } from "../api/client";
 import AppShell from "../components/AppShell";
-import {
-  AnswerFeedback,
-  AttemptHistory,
-  InsightList,
-  IntegritySummary,
-  RubricFeedback,
-  TranscriptView,
-} from "../components/Feedback";
+import MatchOverview from "../components/MatchOverview";
+import { AttemptHistory, RoundReport } from "../components/Feedback";
 import { INTEGRITY_NOTICE, isRejoinable } from "../live/callState";
 
 export default function PracticePage() {
@@ -78,25 +72,21 @@ export default function PracticePage() {
 
   return (
     <AppShell>
-      <div className="mb-7 flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <Link to="/dashboard" className="text-sm font-medium text-brand-700 hover:underline">← My practice</Link>
-          <h1 className="mt-3 text-2xl font-bold text-slate-900">Interview practice</h1>
-          <p className="mt-2 max-w-3xl whitespace-pre-wrap text-sm leading-6 text-slate-600">{session.jd_text}</p>
-        </div>
-        {session.match_score != null && (
-          <div className="border-l-2 border-brand-600 pl-4">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Resume match</p>
-            <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900">{session.match_score}<span className="text-sm font-medium text-slate-500"> / 100</span></p>
-          </div>
-        )}
+      <div className="mb-6">
+        <Link to="/dashboard" className="text-sm font-medium text-brand-700 hover:underline">← My practice</Link>
+        <h1 className="mt-3 text-2xl font-bold text-slate-900">Interview practice</h1>
+        <p className="mt-1 text-base font-medium text-slate-700">{roleTitle(session.jd_text)}</p>
+        <details className="mt-2 max-w-3xl text-sm text-slate-600">
+          <summary className="cursor-pointer font-medium text-brand-700 hover:underline">View job description</summary>
+          <p className="mt-2 whitespace-pre-wrap leading-6">{session.jd_text}</p>
+        </details>
       </div>
 
-      {session.match_report && <div className="mb-7 grid gap-5 border-y border-slate-200 py-5 sm:grid-cols-3">
-        <InsightList title="Relevant strengths" items={session.match_report.strengths} />
-        <InsightList title="Skills to build" items={session.match_report.gaps} />
-        <InsightList title="Study plan" items={session.match_report.study_plan} />
-      </div>}
+      {(session.match_score != null || session.match_report) && (
+        <div className="mb-8">
+          <MatchOverview score={session.match_score} report={session.match_report} />
+        </div>
+      )}
 
       {error && <p role="alert" className="mb-5 text-sm font-medium text-red-700">{error}</p>}
 
@@ -105,7 +95,7 @@ export default function PracticePage() {
         <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">
           {rejoinable
             ? "Your connection dropped. Rejoin within 2 minutes and the interviewer will continue where you left off."
-            : `A one-on-one video interview with an AI interviewer: ${session.questions.length} questions tailored to the role and your resume, with follow-up questions based on your answers.`}
+            : `A one-on-one video interview with an AI interviewer: ${session.questions.length} ${session.questions.length === 1 ? "question" : "questions"} tailored to the role and your resume, with follow-up questions based on your answers.`}
         </p>
         {!rejoinable && <p className="mt-2 max-w-2xl text-xs leading-5 text-slate-500">{INTEGRITY_NOTICE}</p>}
         {scoring
@@ -117,43 +107,13 @@ export default function PracticePage() {
         {!hasQuestions && <p className="mt-3 text-sm text-amber-700">This session has no questions yet.</p>}
       </section>
 
-      {latestReport && <LatestReport attempt={latestReport} scoreChange={scoreChange} />}
+      {latestReport && <div className="mt-8"><RoundReport attempt={latestReport} scoreChange={scoreChange} /></div>}
       <AttemptHistory attempts={completed.slice(1)} />
     </AppShell>
   );
 }
 
-function LatestReport({ attempt, scoreChange }) {
-  const { report } = attempt;
-  return (
-    <section className="border-b border-slate-200 py-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="text-sm font-semibold uppercase tracking-wide text-brand-700">Round {attempt.attempt_number} report</p>
-          <h2 className="mt-1 text-xl font-bold text-slate-900">Your next steps</h2>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">{report.summary}</p>
-          {scoreChange != null && <p className={`mt-2 text-sm font-semibold ${scoreChange >= 0 ? "text-emerald-700" : "text-amber-700"}`}>{scoreChange >= 0 ? "+" : ""}{scoreChange} points from your previous round</p>}
-        </div>
-        <p className="text-3xl font-bold tabular-nums text-slate-900">
-          {report.score == null ? <span className="text-base font-semibold text-slate-500">Not scored</span> : <>{report.score}<span className="text-sm font-medium text-slate-500"> / 100</span></>}
-        </p>
-      </div>
-      <div className="mt-5 grid gap-5 sm:grid-cols-3">
-        <InsightList title="What is working" items={report.strengths} />
-        <InsightList title="Practice next" items={report.growth_areas} />
-        <InsightList title="Action plan" items={report.next_steps} />
-      </div>
-      {report.rubric && <RubricFeedback rubric={report.rubric} />}
-      {attempt.answers?.length > 0 && <ol className="mt-6 space-y-5">
-        {attempt.answers.map((item, index) => <li key={index} className="border-l-2 border-emerald-500 pl-4">
-          <p className="text-xs font-semibold uppercase text-slate-500">Question {index + 1}</p>
-          <p className="mt-1 text-sm font-semibold text-slate-800">{item.question}</p>
-          <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-600">{item.answer}</p>
-          <AnswerFeedback feedback={item.feedback} />
-        </li>)}
-      </ol>}
-      <IntegritySummary integrity={report.integrity || attempt.live?.integrity} />
-      <TranscriptView transcript={attempt.live?.transcript} />
-    </section>
-  );
+function roleTitle(jdText) {
+  const firstLine = (jdText || "").split("\n").map((line) => line.trim()).find(Boolean) || "Practice interview";
+  return firstLine.length > 90 ? `${firstLine.slice(0, 87)}…` : firstLine;
 }
