@@ -25,8 +25,6 @@ backend/
       tts.py             # text-to-speech (Supertonic/Sarvam, ElevenLabs fallback)
       room.py            # Daily.co room + token creation
       prompts/
-  test_llm_interviewer.py  # manual script: exercises the LLM + agent loop
-  test_tts_comparison.py   # manual script: benchmarks Supertonic vs. Sarvam
 frontend/
   hr-portal/             # unified student login, preparation, practice (port 5174)
   candidate-app/         # redirects old links to the unified student workspace
@@ -130,16 +128,6 @@ Each answer is scored on role relevance, specific evidence, answer structure,
 and clarity. Each dimension is scored from 0 to 10 and weighted equally in the
 overall practice score. The report shows the evidence notes for each dimension
 so students can see what informed the score and what to try next.
-
-## Manual test scripts
-
-Run from `backend/` with the venv active — these hit live APIs and need the
-matching keys in `.env`:
-
-```bash
-python test_llm_interviewer.py    # needs LLM_API_KEY / FALLBACK_API_KEY
-python test_tts_comparison.py     # needs a local Supertonic server + SARVAM_API_KEY
-```
 
 ## Phases
 
