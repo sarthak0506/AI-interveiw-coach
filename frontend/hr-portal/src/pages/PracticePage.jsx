@@ -4,6 +4,8 @@ import { Link, useParams } from "react-router-dom";
 import { fetchJson } from "../api/client";
 import AppShell from "../components/AppShell";
 import MatchOverview from "../components/MatchOverview";
+import PageHero from "../components/PageHero";
+import { roleTitle } from "../components/sessionView";
 import { AttemptHistory, RoundReport } from "../components/Feedback";
 import { INTEGRITY_NOTICE, isRejoinable } from "../live/callState";
 
@@ -72,15 +74,12 @@ export default function PracticePage() {
 
   return (
     <AppShell>
-      <div className="mb-6">
-        <Link to="/dashboard" className="text-sm font-medium text-brand-700 hover:underline">← My practice</Link>
-        <h1 className="mt-3 text-2xl font-bold text-slate-900">Interview practice</h1>
-        <p className="mt-1 text-base font-medium text-slate-700">{roleTitle(session.jd_text)}</p>
-        <details className="mt-2 max-w-3xl text-sm text-slate-600">
-          <summary className="cursor-pointer font-medium text-brand-700 hover:underline">View job description</summary>
-          <p className="mt-2 whitespace-pre-wrap leading-6">{session.jd_text}</p>
+      <PageHero back={{ to: "/dashboard", label: "My practice" }} title={roleTitle(session.jd_text)} subtitle="Interview practice">
+        <details className="mt-4 max-w-3xl text-sm">
+          <summary className="cursor-pointer font-semibold text-white/90 hover:text-white">View job description</summary>
+          <p className="mt-2 max-h-64 overflow-y-auto whitespace-pre-wrap rounded-2xl bg-white/10 p-4 leading-6 text-indigo-50 ring-1 ring-white/20">{session.jd_text}</p>
         </details>
-      </div>
+      </PageHero>
 
       {(session.match_score != null || session.match_report) && (
         <div className="mb-8">
@@ -111,9 +110,4 @@ export default function PracticePage() {
       <AttemptHistory attempts={completed.slice(1)} />
     </AppShell>
   );
-}
-
-function roleTitle(jdText) {
-  const firstLine = (jdText || "").split("\n").map((line) => line.trim()).find(Boolean) || "Practice interview";
-  return firstLine.length > 90 ? `${firstLine.slice(0, 87)}…` : firstLine;
 }
