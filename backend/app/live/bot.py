@@ -65,7 +65,10 @@ from app.live.vision import VisionAnalyzer
 
 logger = logging.getLogger(__name__)
 NOTE_PREFIX = "[Interview system note, not said by the candidate] "
-CONNECT_TIMEOUT_SECONDS = 20.0
+# How long a pipeline waits for a browser that never connects before giving up.
+# The same tab can always retry sooner (the router releases its stale attempt);
+# this only bounds how long a vanished browser holds the interview slot.
+CONNECT_TIMEOUT_SECONDS = 60.0
 active_workers: dict[int, PipelineWorker] = {}
 active_bot_tasks: dict[int, asyncio.Task] = {}
 _scoring_started: set[int] = set()
