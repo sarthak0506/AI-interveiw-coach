@@ -125,6 +125,16 @@ class GeminiLLM(BaseLLM):
         return result
 
 
+class LLMFallbackFailed(Exception):
+    """Both the primary LLM and its fallback failed; keeps both errors so the
+    caller can say which provider (and which key) was the problem."""
+
+    def __init__(self, primary_error: Exception, fallback_error: Exception) -> None:
+        super().__init__(f"primary: {type(primary_error).__name__}; fallback: {type(fallback_error).__name__}")
+        self.primary_error = primary_error
+        self.fallback_error = fallback_error
+
+
 class FallbackLLM(BaseLLM):
     def __init__(self, primary: BaseLLM, fallback: BaseLLM) -> None:
         self.primary = primary
@@ -142,15 +152,18 @@ class FallbackLLM(BaseLLM):
                 conversation_history,
                 response_format,
             )
-        except Exception:
+        except Exception as primary_error:
             logger.warning(
                 "Primary LLM failed; retrying with fallback provider",
             )
-            return await self.fallback.generate(
-                system_prompt,
-                conversation_history,
-                response_format,
-            )
+            try:
+                return await self.fallback.generate(
+                    system_prompt,
+                    conversation_history,
+                    response_format,
+                )
+            except Exception as fallback_error:
+                raise LLMFallbackFailed(primary_error, fallback_error) from fallback_error
 
 
 def get_llm() -> BaseLLM:

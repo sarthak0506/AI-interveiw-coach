@@ -5,9 +5,9 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 import httpx
 from sqlalchemy.orm import Session
 
-from app.agents.coach import InterviewCoach
+from app.agents.coach import InterviewCoach, normalize_skills
 from app.agents.documents import extract_document_text
-from app.agents.llm import get_llm
+from app.agents.llm import LLMFallbackFailed, get_llm
 from app.config import settings
 from app.deps import get_current_user, get_db
 from app.invites import create_invite_access, get_or_create_invite_access
@@ -18,8 +18,60 @@ router = APIRouter(prefix="/sessions", tags=["sessions"])
 logger = logging.getLogger(__name__)
 
 
+def _provider_problem(error: Exception, provider: str, key_name: str, model_name: str) -> str:
+    """One clause saying what went wrong with one provider, naming its .env setting."""
+    if isinstance(error, httpx.TimeoutException):
+        return f"{provider} did not respond in time"
+    if isinstance(error, httpx.ConnectError):
+        return f"the backend could not reach {provider}"
+    if isinstance(error, httpx.HTTPStatusError):
+        status = error.response.status_code
+        if status == 401:
+            return f"{provider} rejected {key_name}"
+        if status == 403:
+            return f"{provider} denied access for {key_name}"
+        if status == 404:
+            return f"{provider} could not find the model set in {model_name}"
+        if status == 429:
+            return f"{provider} hit its quota or rate limit"
+        if status >= 500:
+            return f"{provider} is temporarily unavailable"
+        return f"{provider} rejected the request (HTTP {status})"
+    if isinstance(error, RuntimeError) and "not configured" in str(error):
+        return f"{key_name} is not configured"
+    if isinstance(error, RuntimeError) and "no answer" in str(error).lower():
+        return f"{provider} returned no answer"
+    return f"{provider} failed"
+
+
+def _fallback_failed_error(error: LLMFallbackFailed) -> tuple[int, str]:
+    primary, fallback = error.primary_error, error.fallback_error
+    first = _provider_problem(primary, "Gemini", "LLM_API_KEY", "LLM_MODEL")
+    second = _provider_problem(fallback, "the Groq fallback", "FALLBACK_API_KEY", "FALLBACK_MODEL")
+
+    def status_of(item: Exception) -> int | None:
+        return item.response.status_code if isinstance(item, httpx.HTTPStatusError) else None
+
+    advice = []
+    if status_of(primary) in (401, 403):
+        advice.append("Check LLM_API_KEY in backend/.env.")
+    if status_of(primary) == 404:
+        advice.append("Check LLM_MODEL in backend/.env.")
+    if status_of(fallback) in (401, 403):
+        advice.append("Check FALLBACK_API_KEY in backend/.env, or leave it empty to turn the fallback off.")
+    if status_of(fallback) == 404:
+        advice.append("Check FALLBACK_MODEL in backend/.env.")
+    if not advice:
+        advice.append("Please try again shortly.")
+    both_slow = isinstance(primary, httpx.TimeoutException) and isinstance(fallback, httpx.TimeoutException)
+    sentence = f"{first[0].upper()}{first[1:]}, and {second}."
+    return (504 if both_slow else 502), " ".join([sentence, *advice])
+
+
 def _document_analysis_error(error: Exception) -> tuple[int, str]:
     """Return a user-safe hint for common provider and model response failures."""
+    if isinstance(error, LLMFallbackFailed):
+        return _fallback_failed_error(error)
     if isinstance(error, httpx.TimeoutException):
         return 504, "The AI provider took too long to respond. Please try again."
     if isinstance(error, httpx.ConnectError):
@@ -64,7 +116,9 @@ async def analyze_documents(
         assessment = await InterviewCoach(get_llm()).analyze_documents(jd_text, resume_text)
     except Exception as error:
         status_code, detail = _document_analysis_error(error)
-        if isinstance(error, httpx.HTTPStatusError):
+        if isinstance(error, LLMFallbackFailed):
+            logger.error("Document analysis failed on both providers: %s", detail)
+        elif isinstance(error, httpx.HTTPStatusError):
             logger.error("Document analysis provider returned HTTP %s", error.response.status_code)
         else:
             logger.error("Document analysis failed (%s)", type(error).__name__)
@@ -144,6 +198,7 @@ def _create_session(payload: SessionCreate, db: Session, current_user: User) -> 
             key: assessment_data.get(key)
             for key in ("summary", "strengths", "gaps", "study_plan")
         }
+        report["skills"] = normalize_skills(assessment_data.get("skills"))
         db.add(SessionAssessment(
             session_id=session.id,
             match_score=max(0, min(100, int(assessment_data.get("score", 0)))),
