@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 
-const STUDENT_APP_URL = import.meta.env.VITE_STUDENT_APP_URL || "http://localhost:5173";
+const STUDENT_APP_URL = import.meta.env.VITE_STUDENT_APP_URL || "http://localhost:5174";
 
 export default function App() {
   useEffect(() => {

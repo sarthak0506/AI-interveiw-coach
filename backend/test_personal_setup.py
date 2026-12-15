@@ -54,11 +54,14 @@ class SpeechTests(unittest.IsolatedAsyncioTestCase):
 
     def test_defaults_and_provider_selection(self):
         self.assertEqual(SessionCreate(jd_text='role').stt_provider, 'sarvam')
-        with patch.object(settings, 'sarvam_api_key', ''):
+        with patch.object(settings, 'stt_mode', 'local'), patch.object(settings, 'sarvam_api_key', ''):
             self.assertIsInstance(get_stt('sarvam'), LocalSTT)
             self.assertIsInstance(get_tts('sarvam'), LocalTTS)
             self.assertIsInstance(get_stt('whisper'), LocalSTT)
-        with patch.object(settings, 'sarvam_api_key', 'test-only'):
+        with patch.object(settings, 'stt_mode', 'groq'):
+            from app.agents.stt import GroqSTT
+            self.assertIsInstance(get_stt('sarvam'), GroqSTT)
+        with patch.object(settings, 'stt_mode', 'local'), patch.object(settings, 'sarvam_api_key', 'test-only'):
             self.assertIsInstance(get_stt('sarvam').primary, SarvamSTT)
             self.assertIsInstance(get_tts('sarvam').primary, SarvamTTS)
 

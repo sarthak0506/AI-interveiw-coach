@@ -17,7 +17,11 @@ async function connectErrorMessage(error) {
     if (data?.detail) return data.detail;
     if (response.status === 401) return "Your sign-in has expired. Sign in again, then rejoin.";
   }
-  if (typeof error?.message === "string" && /already open|Another live interview/.test(error.message)) return error.message;
+  if (typeof error?.message === "string" && error.message.includes("Interview setup took longer")) return error.message;
+  if (error?.status === 409 && /previous connection is still closing/i.test(error?.message || "")) return error.message;
+  if (error?.status === 409) return "This interview is already open. Close the other interview tab, then try again.";
+  if (error?.status === 401) return "Your sign-in has expired. Sign in again, then rejoin.";
+  if (typeof error?.message === "string" && /already open|Another live interview|previous connection is still closing/i.test(error.message)) return error.message;
   return CONNECT_ERROR;
 }
 
@@ -112,7 +116,7 @@ export default function LiveInterviewPage() {
     <PipecatClientProvider client={client}>
       {phase === "prejoin" && <PreJoin sessionId={sessionId} onJoin={join} joinError={joinError} rejoin={rejoin} />}
       {(phase === "connecting" || phase === "in-call") && (
-        <CallRoom call={call} dispatch={dispatch} connecting={phase === "connecting"} onEnd={endInterview}
+        <CallRoom sessionId={sessionId} call={call} dispatch={dispatch} connecting={phase === "connecting"} onEnd={endInterview}
           ending={ending} reportIntegrity={reportIntegrity} />
       )}
       {phase === "scoring" && (

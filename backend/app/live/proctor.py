@@ -4,6 +4,7 @@ Analysis runs in a worker thread and never blocks frames: if the previous
 sample is still being analysed (or local Whisper is busy), a sample is skipped.
 """
 import asyncio
+import logging
 import time
 from collections.abc import Awaitable, Callable
 
@@ -24,6 +25,7 @@ from app.live.interviewer import NUDGES
 from app.live.speech import local_stt_busy
 from app.live.state import LiveState, elapsed
 
+logger = logging.getLogger(__name__)
 
 
 def alert_message(event: AlertEvent) -> dict:
@@ -61,6 +63,7 @@ class ProctorProcessor(FrameProcessor):
         self._last_sample: float | None = None
         self._analysis: asyncio.Task | None = None
         self._held_nudges: list[str] = []
+        self.last_video_frame_at: float | None = None
         self.fps = settings.live_vision_fps
         self.bot_speaking = False
 
@@ -77,6 +80,8 @@ class ProctorProcessor(FrameProcessor):
         elif isinstance(frame, InputImageRawFrame) and direction == FrameDirection.DOWNSTREAM:
             # Consumed here: camera frames reaching the context aggregators would split
             # the bot's replies into fragments in the LLM context.
+            self.last_video_frame_at = self._clock()
+            self._state.last_video_frame_at = self.last_video_frame_at
             self._maybe_sample(frame)
             return
         await self.push_frame(frame, direction)
@@ -99,9 +104,12 @@ class ProctorProcessor(FrameProcessor):
         now = self._clock()
         if self._analysis and not self._analysis.done():
             return
+        # Keep proctoring active while local Whisper transcribes. Use a lower
+        # sample rate during CPU-heavy transcription instead of dropping frames.
+        fps = self.fps
         if local_stt_busy():
-            return
-        if self._last_sample is not None and now - self._last_sample < 1 / self.fps:
+            fps = min(fps, max(0.1, settings.live_vision_fps_fallback))
+        if self._last_sample is not None and now - self._last_sample < 1 / max(0.1, fps):
             return
         rgb = _to_rgb(frame)
         if rgb is None:
@@ -110,7 +118,11 @@ class ProctorProcessor(FrameProcessor):
         self._analysis = self.create_task(self._analyze(rgb, now))
 
     async def _analyze(self, rgb: np.ndarray, now: float) -> None:
-        observation = await asyncio.to_thread(self._analyzer.analyze, rgb)
+        try:
+            observation = await asyncio.to_thread(self._analyzer.analyze, rgb)
+        except Exception as error:
+            logger.warning("Camera analysis failed (%s)", type(error).__name__)
+            return
         t = round(elapsed(self._state, now), 2)
         for event in self._state.tracker.observe(t, observation):
             await self.push_alert(event)

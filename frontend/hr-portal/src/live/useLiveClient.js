@@ -4,9 +4,27 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { API_URL, fetchJson, getApiToken } from "../api/client";
 
+const JOIN_TIMEOUT_MS = 20_000;
+
+function getInterviewClientId() {
+  const key = "ai-interview-client-id";
+  try {
+    let id = window.sessionStorage.getItem(key);
+    if (!id) {
+      id = window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      window.sessionStorage.setItem(key, id);
+    }
+    return id;
+  } catch {
+    return "";
+  }
+}
+
 function createClient(dispatch, onDisconnected) {
   return new PipecatClient({
-    transport: new SmallWebRTCTransport(),
+    transport: new SmallWebRTCTransport({
+      iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+    }),
     enableMic: true,
     enableCam: true,
     callbacks: {
@@ -41,12 +59,30 @@ export function useLiveClient(sessionId, dispatch, onDisconnected) {
     client.disconnect().catch(() => {});
   }, [client]);
 
-  const connect = useCallback(() => client.connect({
-    webrtcRequestParams: {
-      endpoint: `${API_URL}/live/sessions/${sessionId}/offer`,
-      headers: new Headers({ Authorization: `Bearer ${getApiToken()}` }),
-    },
-  }), [client, sessionId]);
+  const connect = useCallback(async () => {
+    let timeoutId;
+    const timeout = new Promise((_, reject) => {
+      timeoutId = window.setTimeout(() => reject(new Error(
+        "Interview setup took longer than 20 seconds. Check camera and microphone permissions, then try joining again.",
+      )), JOIN_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([
+        client.connect({
+          webrtcRequestParams: {
+            endpoint: `${API_URL}/live/sessions/${sessionId}/offer`,
+            headers: new Headers({
+              Authorization: `Bearer ${getApiToken()}`,
+              "X-Interview-Client": getInterviewClientId(),
+            }),
+          },
+        }),
+        timeout,
+      ]);
+    } finally {
+      window.clearTimeout(timeoutId);
+    }
+  }, [client, sessionId]);
 
   const end = useCallback(async () => {
     try {
@@ -57,12 +93,17 @@ export function useLiveClient(sessionId, dispatch, onDisconnected) {
   }, [client, sessionId]);
 
   const reportIntegrity = useCallback((kind, active) => {
-    try {
-      client.sendClientMessage("integrity", { kind, active });
-    } catch {
-      // Not connected yet; nothing to report.
-    }
-  }, [client]);
+    fetchJson(`/live/sessions/${sessionId}/integrity`, {
+      method: "POST",
+      body: JSON.stringify({ kind, active }),
+      keepalive: true,
+    }).then((result) => {
+      if (result.alert) dispatch({ type: "server-message", data: result.alert });
+      else dispatch({ type: "integrity-counts", counts: result.counts });
+    }).catch(() => {
+      // The signal is best-effort if the API itself is unreachable.
+    });
+  }, [dispatch, sessionId]);
 
   return { client, connect, end, reset, reportIntegrity };
 }

@@ -2,6 +2,7 @@
 
 export const initialCallState = {
   transcript: [],
+  partialUserText: "",
   subtitle: null,
   alerts: [],
   counts: {},
@@ -10,6 +11,7 @@ export const initialCallState = {
   thinking: false,
   progress: null,
   ended: null,
+  mediaWarning: null,
 };
 
 export const INTEGRITY_LABELS = {
@@ -77,6 +79,9 @@ function serverMessage(state, data) {
       },
     };
   }
+  if (data.type === "media_status") {
+    return { ...state, mediaWarning: data.warning || null };
+  }
   if (data.type === "interview_ended") return { ...state, ended: data.reason || "completed" };
   return state;
 }
@@ -88,9 +93,14 @@ export function callReducer(state, action) {
     case "user-stopped":
       return { ...state, userSpeaking: false, thinking: true };
     case "user-transcript":
-      if (!action.final) return { ...state, subtitle: { speaker: "you", text: action.text } };
+      if (!action.final) return {
+        ...state,
+        partialUserText: action.text || "",
+        subtitle: { speaker: "you", text: action.text },
+      };
       return {
         ...state,
+        partialUserText: "",
         subtitle: { speaker: "you", text: action.text },
         transcript: appendLine(state.transcript, "you", action.text),
       };
@@ -112,6 +122,8 @@ export function callReducer(state, action) {
       return serverMessage(state, action.data);
     case "dismiss-alert":
       return { ...state, alerts: state.alerts.filter((alert) => alert.id !== action.id) };
+    case "integrity-counts":
+      return { ...state, counts: action.counts || state.counts };
     case "clear-subtitle":
       return { ...state, subtitle: null };
     default:

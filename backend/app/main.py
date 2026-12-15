@@ -12,7 +12,8 @@ from app.database import SessionLocal
 from app.live.bot import reap_expired, schedule_scoring
 from app.live.scoring import stuck_attempt_ids
 from app.live.state import end_orphaned_rows
-from app.routers import auth, interview, live, sessions
+from app.agents.local_speech import piper_path, piper_voice, whisper_model, whisper_path
+from app.routers import analytics, auth, interview, live, sessions
 
 # no Alembic yet — this auto-creates tables on startup, fine for dev.
 # swap to proper migrations before this touches a real production database.
@@ -30,6 +31,25 @@ async def _reap_expired_rejoins() -> None:
             logger.exception("Live interview reaper iteration failed")
 
 
+async def _warm_local_speech_models() -> None:
+    """Load local models before the first live call, not during its join timeout."""
+    warmups = []
+    if whisper_path().is_file():
+        warmups.append(("Whisper", asyncio.to_thread(whisper_model)))
+    if piper_path().is_file():
+        warmups.append(("Piper", asyncio.to_thread(piper_voice)))
+    if not warmups:
+        return
+
+    logger.info("Warming local interview speech models before accepting calls")
+    results = await asyncio.gather(*(task for _, task in warmups), return_exceptions=True)
+    for (name, _), result in zip(warmups, results):
+        if isinstance(result, Exception):
+            logger.warning("Could not warm local %s model; it will load when needed (%s)", name, type(result).__name__)
+        else:
+            logger.info("Local %s model is ready", name)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db = SessionLocal()
@@ -40,6 +60,7 @@ async def lifespan(app: FastAPI):
         db.close()
     for attempt_id in orphaned:
         schedule_scoring(attempt_id)
+    await _warm_local_speech_models()
     reaper = asyncio.create_task(_reap_expired_rejoins())
     yield
     reaper.cancel()
@@ -63,6 +84,7 @@ app.include_router(auth.router)
 app.include_router(sessions.router)
 app.include_router(interview.router)
 app.include_router(live.router)
+app.include_router(analytics.router)
 
 @app.get("/")
 def root():

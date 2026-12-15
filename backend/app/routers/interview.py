@@ -13,10 +13,11 @@ from app.agents.stt import get_stt
 from app.agents.tts import get_tts
 from app.deps import get_current_user, get_db
 from app.invites import ensure_invite_active
-from app.models import InterviewSession, PracticeAnswer, PracticeAttempt, Question, User
+from app.models import InterviewSession, PracticeAnswer, PracticeAttempt, PracticeFollowUp, PracticeIntegrityEvent, Question, User
 from app.schemas import (
     InterviewSessionOut,
     PracticeAnswerCreate,
+    PracticeIntegrityEventCreate,
     PracticeSpeechRequest,
     SessionDetailOut,
 )
@@ -73,7 +74,12 @@ def _attempt_result(attempt: PracticeAttempt, questions: list[Question]) -> dict
     current_question = None
     if attempt.status == "in_progress" and attempt.current_question_index < len(questions):
         question = questions[attempt.current_question_index]
-        current_question = {"id": question.id, "text": question.text}
+        follow_up = attempt.pending_follow_up
+        current_question = {
+            "id": question.id,
+            "text": follow_up.prompt if follow_up else question.text,
+            "follow_up": follow_up is not None,
+        }
     return {
         "id": attempt.id,
         "attempt_number": attempt.attempt_number,
@@ -83,6 +89,7 @@ def _attempt_result(attempt: PracticeAttempt, questions: list[Question]) -> dict
         "report": json.loads(attempt.report_json) if attempt.report_json else None,
         "current_question": current_question,
         "live": live_block(attempt),
+        "integrity_events": [event.as_dict() for event in attempt.integrity_events],
         "answers": [
             {
                 "question": answer.question_text,
@@ -218,6 +225,30 @@ def start_practice_attempt(
     return _attempt_result(attempt, questions)
 
 
+@router.post("/sessions/{session_id}/attempts/{attempt_id}/integrity", status_code=201)
+def record_integrity_event(
+    session_id: int,
+    attempt_id: int,
+    payload: PracticeIntegrityEventCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    session = _find_owned_session(session_id, db, user)
+    attempt = db.query(PracticeAttempt).filter_by(id=attempt_id, session_id=session.id).first()
+    if attempt is None:
+        raise HTTPException(status_code=404, detail="Practice attempt not found")
+    if attempt.status != "in_progress" or len(attempt.integrity_events) >= 200:
+        raise HTTPException(status_code=409, detail="This round is no longer accepting integrity events")
+    event = PracticeIntegrityEvent(
+        attempt_id=attempt.id,
+        kind=payload.kind,
+        question_number=attempt.current_question_index + 1,
+    )
+    db.add(event)
+    db.commit()
+    return event.as_dict()
+
+
 @router.post("/sessions/{session_id}/attempts/{attempt_id}/answers")
 async def submit_practice_answer(
     session_id: int,
@@ -249,6 +280,15 @@ async def submit_practice_answer(
     if question_index >= len(questions):
         raise HTTPException(status_code=409, detail="This attempt has no unanswered questions")
     question = questions[question_index]
+    follow_up = attempt.pending_follow_up
+    if payload.follow_up != (follow_up is not None):
+        raise HTTPException(status_code=409, detail="The interview turn changed. Reload this interview before answering.")
+    if follow_up:
+        answer_text = (
+            f"Initial answer: {follow_up.first_answer}\n\n"
+            f"Follow-up question: {follow_up.prompt}\n"
+            f"Follow-up answer: {answer_text}"
+        )
     resume_text = session.candidate.resume_text or ""
 
     try:
@@ -265,6 +305,16 @@ async def submit_practice_answer(
             detail="Could not score this answer. Check the LLM configuration and try again.",
         ) from error
 
+    prompt = feedback.pop("follow_up_question")
+    if not follow_up and min(feedback["rubric"][key]["score"] for key in ("relevance", "evidence")) < 6:
+        attempt.pending_follow_up = PracticeFollowUp(
+            prompt=prompt or "Could you give a specific example or explain your reasoning in more detail?",
+            first_answer=answer_text,
+        )
+        db.commit()
+        return {"follow_up": True, "attempt": _attempt_result(attempt, questions)}
+
+    attempt.pending_follow_up = None
     previous_answers = list(attempt.answers)
     answer = PracticeAnswer(
         attempt_id=attempt.id,
@@ -283,6 +333,7 @@ async def submit_practice_answer(
         return {
             "evaluation": feedback,
             "completed": False,
+            "saved_answer": {"question": answer.question_text, "answer": answer.answer_text, "feedback": feedback},
             "question": {
                 "id": questions[attempt.current_question_index].id,
                 "text": questions[attempt.current_question_index].text,

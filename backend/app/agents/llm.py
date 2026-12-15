@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from abc import ABC, abstractmethod
 
@@ -6,6 +7,25 @@ import httpx
 from app.config import settings
 
 logger = logging.getLogger(__name__)
+TRANSIENT_HTTP_STATUSES = {500, 502, 503, 504}
+
+
+async def _post_gemini_with_retry(client, url: str, headers: dict, payload: dict) -> httpx.Response:
+    """Retry one short-lived transport or server failure without delaying normal calls."""
+    for attempt in range(2):
+        try:
+            response = await client.post(url, headers=headers, json=payload)
+        except (httpx.TimeoutException, httpx.NetworkError) as error:
+            if attempt:
+                raise
+            logger.warning("Gemini request had a transient %s; retrying once", type(error).__name__)
+        else:
+            if response.status_code not in TRANSIENT_HTTP_STATUSES or attempt:
+                response.raise_for_status()
+                return response
+            logger.warning("Gemini returned HTTP %s; retrying once", response.status_code)
+        await asyncio.sleep(0.35)
+    raise RuntimeError("Gemini retry loop ended unexpectedly")
 
 
 class BaseLLM(ABC):
@@ -85,20 +105,24 @@ class GeminiLLM(BaseLLM):
         }
         if response_format == "json":
             payload["generationConfig"] = {
-                "response_mime_type": "application/json",
+                "responseMimeType": "application/json",
             }
 
         if settings.llm_model.startswith("gemini-3"):
             payload.setdefault("generationConfig", {})["thinkingConfig"] = {"thinkingLevel": "low"}
 
         url = f"{self.API_BASE_URL}/{settings.llm_model}:generateContent"
-        params = {"key": settings.llm_api_key}
+        headers = {"x-goog-api-key": settings.llm_api_key}
 
         async with httpx.AsyncClient(timeout=settings.llm_timeout_seconds) as client:
-            response = await client.post(url, params=params, json=payload)
-            response.raise_for_status()
+            response = await _post_gemini_with_retry(client, url, headers, payload)
 
-        return response.json()["candidates"][0]["content"]["parts"][0]["text"]
+        candidates = response.json().get("candidates", [])
+        parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
+        result = "".join(part.get("text", "") for part in parts if not part.get("thought"))
+        if not result.strip():
+            raise RuntimeError("Gemini returned no answer text")
+        return result
 
 
 class FallbackLLM(BaseLLM):

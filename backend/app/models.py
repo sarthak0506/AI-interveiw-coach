@@ -164,6 +164,33 @@ class PracticeAttempt(Base):
     session = relationship("InterviewSession", back_populates="practice_attempts")
     answers = relationship("PracticeAnswer", back_populates="attempt", order_by="PracticeAnswer.id")
     live = relationship("LiveInterview", back_populates="attempt", uselist=False)
+    integrity_events = relationship("PracticeIntegrityEvent", order_by="PracticeIntegrityEvent.id")
+    pending_follow_up = relationship("PracticeFollowUp", uselist=False, cascade="all, delete-orphan")
+
+
+class PracticeFollowUp(Base):
+    __tablename__ = "practice_follow_ups"
+
+    attempt_id = Column(Integer, ForeignKey("practice_attempts.id"), primary_key=True)
+    prompt = Column(Text, nullable=False)
+    first_answer = Column(Text, nullable=False)
+
+
+class PracticeIntegrityEvent(Base):
+    __tablename__ = "practice_integrity_events"
+
+    id = Column(Integer, primary_key=True)
+    attempt_id = Column(Integer, ForeignKey("practice_attempts.id"), nullable=False, index=True)
+    kind = Column(String(32), nullable=False)
+    question_number = Column(Integer, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    def as_dict(self):
+        return {
+            "kind": self.kind,
+            "question_number": self.question_number,
+            "created_at": self.created_at.replace(tzinfo=timezone.utc),
+    }
 
 
 class PracticeAnswer(Base):

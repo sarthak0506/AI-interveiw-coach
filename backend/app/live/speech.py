@@ -5,6 +5,7 @@ from collections.abc import Callable
 from pipecat.pipeline.llm_switcher import LLMSwitcher
 from pipecat.pipeline.service_switcher import ServiceSwitcher, ServiceSwitcherStrategyFailover
 from pipecat.services.google.llm import GoogleLLMService
+from pipecat.services.groq.stt import GroqSTTService
 from pipecat.services.piper.tts import PiperTTSService
 from pipecat.frames.frames import ManuallySwitchServiceFrame
 from pipecat.services.sarvam.stt import SarvamRealtimeSTTService
@@ -79,16 +80,26 @@ def _failover(services: list) -> ServiceSwitcher:
 
 def make_stt():
     local = SharedWhisperSTTService()
-    if not settings.sarvam_api_key:
-        return local
-    # Realtime STT streams interim transcripts (word-by-word subtitles); "manual"
-    # endpointing keeps our Silero VAD + Smart Turn in charge of turn boundaries.
-    sarvam = SarvamRealtimeSTTService(
-        api_key=settings.sarvam_api_key,
-        endpointing="manual",
-        settings=SarvamRealtimeSTTService.Settings(language=_language(settings.sarvam_target_language, Language.EN_IN)),
-    )
-    return _failover([sarvam, local])
+    services = []
+    if settings.live_speech_mode == "sarvam" and settings.sarvam_api_key:
+        # Realtime STT streams interim transcripts; manual endpointing leaves
+        # turn boundaries to Silero VAD and the turn strategies below.
+        services.append(SarvamRealtimeSTTService(
+            api_key=settings.sarvam_api_key,
+            endpointing="manual",
+            settings=SarvamRealtimeSTTService.Settings(
+                language=_language(settings.sarvam_target_language, Language.EN_IN)
+            ),
+        ))
+    if settings.groq_api_key:
+        # Groq's hosted Whisper is substantially faster than running the small
+        # model on this machine's CPU. Keep local Whisper as an automatic backup.
+        services.append(GroqSTTService(
+            api_key=settings.groq_api_key,
+            settings=GroqSTTService.Settings(model="whisper-large-v3-turbo", language=Language.EN),
+        ))
+    services.append(local)
+    return services[0] if len(services) == 1 else _failover(services)
 
 
 def make_tts():
@@ -96,7 +107,7 @@ def make_tts():
         download_dir=piper_path().parent,
         settings=PiperTTSService.Settings(voice=settings.local_tts_voice),
     )
-    if not settings.sarvam_api_key:
+    if settings.live_speech_mode != "sarvam" or not settings.sarvam_api_key:
         return local
     sarvam = SarvamTTSService(
         api_key=settings.sarvam_api_key,

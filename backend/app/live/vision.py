@@ -94,7 +94,7 @@ class VisionAnalyzer:
 
         s = self._settings
         output = self._yolo.run(None, {self._yolo_input: _letterbox(rgb)})[0]
-        phone, people = parse_yolo_output(output, conf=s.live_phone_conf)
+        phone, people = parse_yolo_output(output, conf=s.live_person_conf)
 
         image = mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb))
         result = self._faces.detect(image)

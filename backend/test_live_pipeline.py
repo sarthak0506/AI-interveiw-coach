@@ -8,6 +8,7 @@ from pipecat.pipeline.llm_switcher import LLMSwitcher
 from pipecat.pipeline.service_switcher import ServiceSwitcher, ServiceSwitcherStrategyFailover
 from pipecat.processors.frameworks.rtvi.frames import RTVIServerMessageFrame
 from pipecat.services.google.llm import GoogleLLMService
+from pipecat.services.groq.stt import GroqSTTService
 from pipecat.services.sarvam.stt import SarvamRealtimeSTTService
 from pipecat.services.sarvam.tts import SarvamTTSService
 from pipecat.tests.utils import SleepFrame, run_test
@@ -42,7 +43,7 @@ def clock_from(start=0.5, step=0.5):
 
 class SpeechServiceTests(unittest.TestCase):
     def test_speech_services_fail_over(self):
-        with patch.object(settings, "sarvam_api_key", "test-only"):
+        with patch.object(settings, "live_speech_mode", "sarvam"), patch.object(settings, "sarvam_api_key", "test-only"), patch.object(settings, "groq_api_key", ""):
             stt, tts = speech.make_stt(), speech.make_tts()
         for switcher, primary in ((stt, SarvamRealtimeSTTService), (tts, SarvamTTSService)):
             self.assertIsInstance(switcher, ServiceSwitcher)
@@ -50,9 +51,16 @@ class SpeechServiceTests(unittest.TestCase):
             self.assertEqual(len(switcher.services), 2)
             self.assertIsInstance(switcher.services[0], primary)
 
-        with patch.object(settings, "sarvam_api_key", ""):
+        with patch.object(settings, "sarvam_api_key", ""), patch.object(settings, "groq_api_key", ""):
             self.assertIsInstance(speech.make_stt(), speech.SharedWhisperSTTService)
             self.assertNotIsInstance(speech.make_tts(), ServiceSwitcher)
+
+    def test_live_stt_uses_configured_groq_with_local_fallback(self):
+        with patch.object(settings, "live_speech_mode", "local"), patch.object(settings, "groq_api_key", "test-only"):
+            stt = speech.make_stt()
+        self.assertIsInstance(stt, ServiceSwitcher)
+        self.assertIsInstance(stt.services[0], GroqSTTService)
+        self.assertIsInstance(stt.services[1], speech.SharedWhisperSTTService)
 
     def test_llm_fails_over_to_groq_when_configured(self):
         with patch.object(settings, "llm_api_key", "test-only"), patch.object(settings, "fallback_api_key", "test-only"):
@@ -64,7 +72,7 @@ class SpeechServiceTests(unittest.TestCase):
             self.assertIsInstance(speech.make_llm(), GoogleLLMService)
 
     def test_failover_frames_switch_failing_sarvam_to_local(self):
-        with patch.object(settings, "sarvam_api_key", "test-only"):
+        with patch.object(settings, "live_speech_mode", "sarvam"), patch.object(settings, "sarvam_api_key", "test-only"), patch.object(settings, "groq_api_key", ""):
             stt, tts = speech.make_stt(), speech.make_tts()
         sarvam_stt, whisper = stt.services
         sarvam_tts, piper = tts.services
@@ -75,7 +83,7 @@ class SpeechServiceTests(unittest.TestCase):
         self.assertEqual(speech.failover_frames([stt, tts], object()), [])
 
     def test_realtime_stt_uses_pipeline_turns(self):
-        with patch.object(settings, "sarvam_api_key", "test-only"):
+        with patch.object(settings, "live_speech_mode", "sarvam"), patch.object(settings, "sarvam_api_key", "test-only"):
             sarvam = speech.make_stt().services[0]
         self.assertIsInstance(sarvam, SarvamRealtimeSTTService)
         self.assertEqual(sarvam._endpointing, "manual")
@@ -94,8 +102,8 @@ class SpeechServiceTests(unittest.TestCase):
 
 class LifecycleTests(unittest.IsolatedAsyncioTestCase):
     def test_connect_watchdog(self):
-        self.assertTrue(connect_timed_out(started_at=0, now=31, connected=False))
-        self.assertFalse(connect_timed_out(started_at=0, now=29, connected=False))
+        self.assertFalse(connect_timed_out(started_at=0, now=59, connected=False))
+        self.assertTrue(connect_timed_out(started_at=0, now=61, connected=False))
         self.assertFalse(connect_timed_out(started_at=0, now=500, connected=True))
 
     async def test_reaper_survives_a_failing_save(self):
@@ -127,9 +135,8 @@ class TurnDetectionTests(unittest.TestCase):
     def test_turn_detection_uses_smart_turn(self):
         params = build_user_params()
         self.assertIsInstance(params.vad_analyzer, SileroVADAnalyzer)
-        self.assertEqual(params.vad_analyzer.params.stop_secs, 0.2)
-        # No custom strategies: Pipecat's default stop strategy is Smart Turn v3.
-        self.assertIsNone(params.user_turn_strategies)
+        self.assertEqual(params.vad_analyzer.params.stop_secs, 0.4)
+        self.assertEqual(len(params.user_turn_strategies.stop), 2)
         self.assertEqual(params.user_idle_timeout, 10)
 
 
@@ -164,6 +171,16 @@ class ProctorProcessorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum(isinstance(f, InputImageRawFrame) for f in down), 0)
         self.assertGreater(analyzer.calls, 0)
         self.assertFalse(any(isinstance(f, RTVIServerMessageFrame) for f in down))
+
+    async def test_proctor_keeps_sampling_during_local_transcription(self):
+        analyzer = FakeAnalyzer(FrameObservation(1, 1, 0.0, False))
+        proctor = ProctorProcessor(self.make_state(), analyzer, clock=clock_from())
+        frames = []
+        for _ in range(6):
+            frames += [image_frame(), SleepFrame(sleep=0.05)]
+        with patch("app.live.proctor.local_stt_busy", return_value=True):
+            await run_test(proctor, frames_to_send=frames)
+        self.assertGreater(analyzer.calls, 0)
 
 
 class BotSpeechCollectorTests(unittest.IsolatedAsyncioTestCase):

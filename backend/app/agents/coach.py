@@ -109,7 +109,7 @@ Give a fair 0-100 fit estimate, not a hiring decision. Make 6-8 specific questio
     - structure: presents ideas in a logical sequence; STAR is useful for behavioral examples but is not mandatory for every question
     - clarity: communicates the point concisely and understandably; assess the transcript's wording, not accent or speaking style
     Use the same score anchors for every dimension: 0-2 = missing or unrelated evidence; 3-4 = limited evidence; 5-6 = partially effective; 7-8 = strong and specific; 9-10 = exceptionally clear, relevant evidence for this question. Do not inflate scores to be encouraging. Scores are learning signals, not objective measures of ability.
-    Return only JSON with this exact shape: {"rubric":{"relevance":{"score":0,"feedback":"..."},"evidence":{"score":0,"feedback":"..."},"structure":{"score":0,"feedback":"..."},"clarity":{"score":0,"feedback":"..."}},"strengths":["..."],"improvements":["..."],"example_answer":"...","delivery_tip":"..."}. Keep feedback specific, kind, and actionable. The example must not invent candidate experience; use placeholders where details are missing. Do not provide a numerical overall score; the application calculates it from the four dimension scores.
+    Return only JSON with this shape: {"rubric":{"relevance":{"score":0,"feedback":"..."},"evidence":{"score":0,"feedback":"..."},"structure":{"score":0,"feedback":"..."},"clarity":{"score":0,"feedback":"..."}},"strengths":["..."],"improvements":["..."],"example_answer":"...","delivery_tip":"...","follow_up_question":"..."}. If relevance or evidence is below 6, write one brief spoken follow-up that asks for a specific missing detail needed to answer the original question. Otherwise return an empty follow_up_question. Keep feedback specific, kind, and actionable. The example must not invent candidate experience; use placeholders where details are missing. Do not provide a numerical overall score; the application calculates it from the four dimension scores.
 """.strip()
         raw = await self.llm.generate(
             system_prompt,
@@ -130,6 +130,7 @@ Give a fair 0-100 fit estimate, not a hiring decision. Make 6-8 specific questio
             "improvements": _text_list(result.get("improvements")),
             "example_answer": str(result.get("example_answer", ""))[:2000],
             "delivery_tip": str(result.get("delivery_tip", ""))[:800],
+            "follow_up_question": str(result.get("follow_up_question") or "").strip()[:500],
         }
 
     async def summarize_attempt(self, jd_text: str, answers: list[dict]) -> dict:

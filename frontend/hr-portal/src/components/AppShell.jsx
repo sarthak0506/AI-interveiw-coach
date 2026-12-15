@@ -34,6 +34,9 @@ export default function AppShell({ children }) {
               <NavLink to="/sessions/new" className={navClass}>
                 New practice
               </NavLink>
+              <NavLink to="/analytics" className={navClass}>
+                Analytics
+              </NavLink>
             </nav>
           </div>
           <button type="button" onClick={handleLogout} className="btn-secondary py-2">

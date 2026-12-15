@@ -15,6 +15,8 @@ from app.models import (
     PracticeAnswer,
     PracticeAttempt,
     PracticeConsent,
+    PracticeFollowUp,
+    PracticeIntegrityEvent,
     Question,
     SessionAssessment,
     Transcript,
@@ -107,6 +109,7 @@ def export_student_data(
                         "score": attempt.score,
                         "report": json.loads(attempt.report_json) if attempt.report_json else None,
                         "live": live_block(attempt),
+                        "integrity_events": [event.as_dict() for event in attempt.integrity_events],
                         "answers": [
                             {
                                 "question": answer.question_text,
@@ -141,6 +144,12 @@ def delete_student_account(
     ] if session_ids else []
 
     if attempt_ids:
+        db.query(PracticeFollowUp).filter(PracticeFollowUp.attempt_id.in_(attempt_ids)).delete(
+            synchronize_session=False
+        )
+        db.query(PracticeIntegrityEvent).filter(PracticeIntegrityEvent.attempt_id.in_(attempt_ids)).delete(
+            synchronize_session=False
+        )
         db.query(PracticeAnswer).filter(PracticeAnswer.attempt_id.in_(attempt_ids)).delete(
             synchronize_session=False
         )

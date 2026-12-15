@@ -1,4 +1,9 @@
+from pathlib import Path
+from typing import Literal
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 
 class Settings(BaseSettings):
@@ -20,9 +25,11 @@ class Settings(BaseSettings):
     fallback_model: str = "openai/gpt-oss-20b"
     # Groq credential used by speech-to-text, not by the LLM fallback.
     groq_api_key: str = ""
+    stt_mode: Literal["groq", "local"] = "local"
     whisper_endpoint: str = "http://127.0.0.1:8002"
     seamless_endpoint: str = "http://127.0.0.1:8003"
     sarvam_api_key: str = ""
+    live_speech_mode: Literal["local", "sarvam"] = "local"
     sarvam_stt_model: str = "saaras:v3"
     sarvam_stt_language: str = "unknown"
     sarvam_model: str = "bulbul:v3"
@@ -46,11 +53,14 @@ class Settings(BaseSettings):
     live_seconds_per_question: int = 240
     live_max_seconds: int = 1800
     live_idle_seconds: float = 10.0
+    live_answer_pause_seconds: float = 1.2
     live_max_idle_checkins: int = 2
     live_max_follow_ups: int = 2
     live_vision_fps: float = 2.0
     live_vision_fps_fallback: float = 1.0
-    live_phone_conf: float = 0.5
+    live_stun_server: str = "stun:stun.l.google.com:19302"
+    live_phone_conf: float = 0.3
+    live_person_conf: float = 0.45
     live_multi_people_seconds: float = 2.0
     live_no_face_seconds: float = 3.0
     live_look_away_seconds: float = 3.0
@@ -62,8 +72,16 @@ class Settings(BaseSettings):
     api_port: int = 8001
     frontend_port: int = 5174
 
+    # Optional Power BI Embedded (app-owns-data) configuration.
+    powerbi_tenant_id: str = ""
+    powerbi_client_id: str = ""
+    powerbi_client_secret: str = ""
+    powerbi_workspace_id: str = ""
+    powerbi_report_id: str = ""
+    powerbi_rls_role: str = "StudentAccess"
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", extra="ignore")
 
 
 settings = Settings()

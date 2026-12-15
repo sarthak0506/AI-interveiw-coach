@@ -1,9 +1,12 @@
 """WebRTC signalling and control for the live interview room."""
 import asyncio
+import logging
 import time
 from typing import Any
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from pipecat.transports.smallwebrtc.connection import IceServer
 from pipecat.transports.smallwebrtc.request_handler import (
     IceCandidate,
     SmallWebRTCPatchRequest,
@@ -15,13 +18,15 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.deps import get_current_user, get_db
-from app.live.bot import end_live, run_live_bot, schedule_scoring
-from app.live.interviewer import build_system_prompt
+from app.live.bot import active_bot_tasks, end_live, release_live_connection, run_live_bot, schedule_scoring
+from app.live.interviewer import build_live_questions, build_system_prompt
+from app.live.proctor import alert_message
 from app.live.state import (
     LiveState,
     active_state_for_session,
     can_rejoin,
     end_state,
+    elapsed,
     persist,
     registry,
 )
@@ -29,7 +34,10 @@ from app.models import PracticeAttempt, User
 from app.routers.interview import _find_owned_session
 
 router = APIRouter(prefix="/live", tags=["live"])
-request_handler = SmallWebRTCRequestHandler()
+logger = logging.getLogger(__name__)
+request_handler = SmallWebRTCRequestHandler(
+    ice_servers=[IceServer(urls=settings.live_stun_server)] if settings.live_stun_server else None
+)
 _known_connections: dict[str, int] = {}
 
 
@@ -52,7 +60,12 @@ class PatchRequest(BaseModel):
     candidates: list[CandidateIn]
 
 
-def _new_attempt(db: Session, session, user: User) -> LiveState:
+class IntegritySignal(BaseModel):
+    kind: Literal["tab_switch", "camera_off"]
+    active: bool
+
+
+def _new_attempt(db: Session, session, user: User, client_id: str | None = None) -> LiveState:
     attempts = db.query(PracticeAttempt).filter(PracticeAttempt.session_id == session.id).all()
     for attempt in attempts:
         if attempt.status == "in_progress" and attempt.live is None:
@@ -64,12 +77,13 @@ def _new_attempt(db: Session, session, user: User) -> LiveState:
     )
     db.add(attempt)
     db.commit()
-    questions = [question.text for question in session.questions]
+    questions = build_live_questions([question.text for question in session.questions])
     state = LiveState(
         attempt_id=attempt.id,
         session_id=session.id,
         user_id=user.id,
         questions=questions,
+        client_id=client_id,
         messages=[{
             "role": "system",
             "content": build_system_prompt(session.jd_text, session.candidate.resume_text or "", questions),
@@ -80,9 +94,34 @@ def _new_attempt(db: Session, session, user: User) -> LiveState:
     return state
 
 
-def _resolve_state(db: Session, session, user: User) -> LiveState:
+async def _resolve_state(db: Session, session, user: User, client_id: str | None = None) -> LiveState:
     now = time.monotonic()
     state = active_state_for_session(session.id)
+    # A timed-out/reloaded tab can leave its server reservation in "live" even
+    # though the user has no call open. Let that same tab reclaim its attempt.
+    if state is not None and state.status == "live" and client_id and state.client_id == client_id:
+        await release_live_connection(state)
+        state = active_state_for_session(session.id)
+        now = time.monotonic()
+    if state is not None and state.status == "live" and state.recovery_pending_until is not None:
+        # The browser can offer a rejoin as soon as it sees the peer drop, while
+        # the prior worker is still in its short ICE recovery window.
+        await asyncio.sleep(max(0.0, state.recovery_pending_until - now) + 0.25)
+        now = time.monotonic()
+        state = active_state_for_session(session.id)
+        if state is not None and state.status == "live" and state.connected_since is None:
+            settle_by = time.monotonic() + 5
+            while state.status == "live" and state.connected_since is None and time.monotonic() < settle_by:
+                await asyncio.sleep(0.1)
+            now = time.monotonic()
+            state = active_state_for_session(session.id)
+            if state is not None and state.status == "live" and state.connected_since is None:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    "The previous connection is still closing. Wait a few seconds, then rejoin.",
+                )
+        if state is not None and state.status == "live" and state.connected_since is not None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "This interview is already open in another tab.")
     if state is not None and state.status == "waiting_rejoin" and not can_rejoin(state, now):
         end_state(state, "disconnected", now)
         persist(db, state)
@@ -92,19 +131,20 @@ def _resolve_state(db: Session, session, user: User) -> LiveState:
         if state.status == "live":
             raise HTTPException(status.HTTP_409_CONFLICT, "This interview is already open in another tab.")
         state.status = "live"  # rejoining; reserve it until the bot reports the connection
+        state.client_id = client_id or state.client_id
         return state
-    if any(item.status in ("live", "waiting_rejoin") for item in registry.values()):
-        raise HTTPException(status.HTTP_409_CONFLICT, "Another live interview is running on this server.")
-    return _new_attempt(db, session, user)
+    return _new_attempt(db, session, user, client_id)
 
 
 @router.post("/sessions/{session_id}/offer")
 async def offer(
     session_id: int,
     body: OfferRequest,
+    http_request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    logger.info("Live interview offer received for session %s", session_id)
     session = _find_owned_session(session_id, db, user)
     request = SmallWebRTCRequest(sdp=body.sdp, type=body.type, pc_id=body.pc_id, restart_pc=body.restart_pc)
 
@@ -113,17 +153,29 @@ async def offer(
 
     if not session.questions:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This interview has no questions yet")
-    state = _resolve_state(db, session, user)
+    client_id = http_request.headers.get("x-interview-client")
+    state = await _resolve_state(db, session, user, client_id)
     request.pc_id = None
 
     async def start_bot(connection) -> None:
         _known_connections[connection.pc_id] = state.attempt_id
+        logger.info("Live interview %s: WebRTC offer accepted", state.attempt_id)
 
         @connection.event_handler("closed")
         async def _forget(closed_connection) -> None:
             _known_connections.pop(closed_connection.pc_id, None)
 
-        asyncio.get_running_loop().create_task(run_live_bot(connection, state))
+        async def run_and_clear() -> None:
+            task = asyncio.current_task()
+            if task is not None:
+                active_bot_tasks[state.attempt_id] = task
+            try:
+                await run_live_bot(connection, state)
+            finally:
+                if task is not None and active_bot_tasks.get(state.attempt_id) is task:
+                    active_bot_tasks.pop(state.attempt_id, None)
+
+        asyncio.get_running_loop().create_task(run_and_clear())
 
     try:
         return await request_handler.handle_web_request(request, start_bot)
@@ -155,6 +207,44 @@ async def add_ice_candidates(
         ],
     ))
     return {"status": "ok"}
+
+
+@router.post("/sessions/{session_id}/integrity")
+async def report_integrity(
+    session_id: int,
+    body: IntegritySignal,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Persist browser integrity signals over HTTP so a data-channel hiccup can't drop them."""
+    session = _find_owned_session(session_id, db, user)
+    state = active_state_for_session(session.id)
+    if state is None or state.status != "live":
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No live interview is running")
+
+    events = state.tracker.client_signal(round(elapsed(state, time.monotonic()), 2), body.kind, body.active)
+    persist(db, state)
+    return {
+        "counts": state.tracker.counts,
+        "alert": alert_message(events[0]) if events else None,
+    }
+
+
+@router.get("/sessions/{session_id}/media-status")
+async def media_status(
+    session_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Expose server-received camera frame health even when WebRTC data messages fail."""
+    session = _find_owned_session(session_id, db, user)
+    state = active_state_for_session(session.id)
+    now = time.monotonic()
+    received = bool(
+        state and state.status == "live" and state.last_video_frame_at is not None
+        and now - state.last_video_frame_at <= 6
+    )
+    return {"received": received, "status": state.status if state else "offline"}
 
 
 @router.post("/sessions/{session_id}/end", status_code=status.HTTP_204_NO_CONTENT)

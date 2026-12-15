@@ -21,8 +21,11 @@ from pipecat.processors.aggregators.llm_response_universal import (
 )
 from pipecat.processors.frameworks.rtvi.frames import RTVIServerMessageFrame
 from pipecat.services.llm_service import FunctionCallParams, LLMService
+from pipecat.services.tts_service import TTSService
 from pipecat.transports.base_transport import TransportParams, VideoInSourceParams
 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
+from pipecat.turns.user_stop import SpeechTimeoutUserTurnStopStrategy
+from pipecat.turns.user_turn_strategies import UserTurnStrategies, default_user_turn_stop_strategies
 from pipecat.workers.runner import WorkerRunner
 
 from app.config import settings
@@ -37,6 +40,7 @@ from app.live.interviewer import (
     idle_note,
     llm_failure_action,
     note_bot_turn,
+    opening_utterance,
     rejoin_note,
     strip_system_lines,
     time_up_note,
@@ -61,16 +65,21 @@ from app.live.vision import VisionAnalyzer
 
 logger = logging.getLogger(__name__)
 NOTE_PREFIX = "[Interview system note, not said by the candidate] "
-CONNECT_TIMEOUT_SECONDS = 30.0
+CONNECT_TIMEOUT_SECONDS = 20.0
 active_workers: dict[int, PipelineWorker] = {}
+active_bot_tasks: dict[int, asyncio.Task] = {}
 _scoring_started: set[int] = set()
 
 
 def build_user_params() -> LLMUserAggregatorParams:
-    # No custom turn strategies: Pipecat's default stop strategy is Smart Turn v3,
-    # which waits through thinking pauses instead of replying at every silence.
+    # Keep Smart Turn's contextual end-of-answer decision, and require a short
+    # quiet window as well so natural pauses don't split long answers into turns.
     return LLMUserAggregatorParams(
-        vad_analyzer=SileroVADAnalyzer(params=VADParams(stop_secs=0.2)),
+        vad_analyzer=SileroVADAnalyzer(params=VADParams(stop_secs=0.4)),
+        user_turn_strategies=UserTurnStrategies(stop=[
+            *default_user_turn_stop_strategies(),
+            SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=settings.live_answer_pause_seconds),
+        ]),
         user_idle_timeout=settings.live_idle_seconds,
     )
 
@@ -136,8 +145,38 @@ async def end_live(state: LiveState) -> None:
         ])
 
 
+async def release_live_connection(state: LiveState) -> None:
+    """Stop a stale connection owned by this browser tab before it rejoins."""
+    task = active_bot_tasks.get(state.attempt_id)
+    if task is not None and task is not asyncio.current_task() and not task.done():
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    worker = active_workers.get(state.attempt_id)
+    if worker is not None:
+        try:
+            await worker.cancel()
+        except Exception:
+            logger.debug("Live worker %s was already stopping", state.attempt_id)
+        deadline = time.monotonic() + 2
+        while active_workers.get(state.attempt_id) is worker and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
+
+    # The worker normally persists this transition in its finally block. Cover
+    # the case where a timed-out browser left a live reservation without a worker.
+    if state.status == "live":
+        now = time.monotonic()
+        state.active_seconds = elapsed(state, now)
+        state.connected_since = None
+        state.status = "waiting_rejoin"
+        state.rejoin_deadline = now + settings.live_rejoin_seconds
+        await asyncio.to_thread(_save_state, state)
+
+
 async def run_live_bot(connection, state: LiveState) -> None:
+    setup_started = time.monotonic()
     analyzer = await asyncio.to_thread(VisionAnalyzer)
+    logger.info("Live interview %s: vision models ready in %.2fs", state.attempt_id, time.monotonic() - setup_started)
     transport = SmallWebRTCTransport(
         webrtc_connection=connection,
         params=TransportParams(
@@ -151,12 +190,22 @@ async def run_live_bot(connection, state: LiveState) -> None:
     context = LLMContext(messages=list(state.messages), tools=TOOLS)
     aggregators = LLMContextAggregatorPair(context, user_params=build_user_params())
     proctor = ProctorProcessor(state, analyzer, on_alert=lambda event: asyncio.to_thread(save, state))
-    flags = {"connected": False, "moved_on": False, "ending": False, "limit_noted": -1, "llm_failures": 0}
+    flags = {
+        "connected": False, "connection_lost": False, "camera_enabled": True,
+        "client_ready": False, "started": False,
+        "opening_sent": False, "moved_on": False, "ending": False,
+        "opening_delivered": False, "opening_retry_queued": False,
+        "limit_noted": -1, "llm_failures": 0,
+    }
+    disconnect_task: asyncio.Task | None = None
+    media_warning: str | None = None
 
     async def on_bot_line(text: str) -> None:
         text = strip_system_lines(text)
         if not text:
             return
+        if flags["opening_sent"]:
+            flags["opening_delivered"] = True
         flags["llm_failures"] = 0
         previous = state.transcript[-1].speaker if state.transcript else None
         if flags["moved_on"]:
@@ -182,6 +231,12 @@ async def run_live_bot(connection, state: LiveState) -> None:
 
     def now_t() -> float:
         return round(elapsed(state, time.monotonic()), 2)
+
+    async def speak_opening() -> None:
+        if not flags["connected"] or rejoining or flags["opening_sent"]:
+            return
+        flags["opening_sent"] = True
+        await worker.queue_frame(TTSSpeakFrame(opening_utterance()))
 
     async def finish_after_speech() -> None:
         await asyncio.sleep(1.0)
@@ -217,6 +272,20 @@ async def run_live_bot(connection, state: LiveState) -> None:
             "counts": state.tracker.counts,
         }))
 
+    async def start_when_ready() -> None:
+        """Wait for both RTVI readiness and an established media connection before speaking."""
+        if flags["started"] or not flags["client_ready"] or not flags["connected"]:
+            return
+        flags["started"] = True
+        if rejoining:
+            for event in state.pending_alerts:
+                await worker.queue_frame(RTVIServerMessageFrame(data=alert_message(event)))
+            state.pending_alerts.clear()
+            await worker.queue_frame(LLMMessagesAppendFrame(messages=[_note(rejoin_note(state))], run_llm=True))
+        else:
+            await speak_opening()
+        await send_progress()
+
     async def ticker() -> None:
         time_up_at = None
         started_at = time.monotonic()
@@ -240,6 +309,76 @@ async def run_live_bot(connection, state: LiveState) -> None:
                 flags["ending"] = True
                 await end_live(state)
 
+    async def watch_media() -> None:
+        """Tell the candidate when the server has stopped receiving camera frames."""
+        nonlocal media_warning
+        while True:
+            await asyncio.sleep(2)
+            if not flags["connected"] or flags["ending"]:
+                continue
+            last_frame = proctor.last_video_frame_at
+            camera_stale = flags["camera_enabled"] and (
+                last_frame is None or time.monotonic() - last_frame > 6
+            )
+            warning = (
+                "Camera feed is not reaching the interview server; integrity monitoring is paused."
+                if camera_stale else None
+            )
+            if warning != media_warning:
+                media_warning = warning
+                await worker.queue_frame(RTVIServerMessageFrame(data={
+                    "type": "media_status", "warning": warning,
+                }))
+
+    async def settle_disconnection() -> None:
+        """Let the browser's ICE recovery run briefly, then stop generating unheard turns."""
+        await asyncio.sleep(12)
+        if connection.is_connected():
+            return
+        flags["connection_lost"] = True
+        flags["connected"] = False
+        state.recovery_pending_until = None
+        now = time.monotonic()
+        state.active_seconds = elapsed(state, now)
+        state.connected_since = None
+        logger.warning("Live interview %s: WebRTC did not recover; pausing for rejoin", state.attempt_id)
+        await worker.cancel()
+        try:
+            await connection.disconnect()
+        except Exception:
+            logger.debug("WebRTC connection %s already closed", state.attempt_id)
+
+    def cancel_disconnect_timer() -> None:
+        nonlocal disconnect_task
+        if disconnect_task and not disconnect_task.done():
+            disconnect_task.cancel()
+        disconnect_task = None
+
+    @connection.event_handler("disconnected")
+    async def on_connection_disconnected(connection_) -> None:
+        nonlocal disconnect_task
+        logger.warning("Live interview %s: WebRTC connection lost; waiting for ICE recovery", state.attempt_id)
+        state.recovery_pending_until = time.monotonic() + 12
+        if disconnect_task is None or disconnect_task.done():
+            disconnect_task = asyncio.get_running_loop().create_task(settle_disconnection())
+
+    @connection.event_handler("connected")
+    async def on_connection_recovered(connection_) -> None:
+        nonlocal media_warning
+        cancel_disconnect_timer()
+        if flags["connection_lost"]:
+            return
+        state.recovery_pending_until = None
+        flags["connected"] = True
+        mark_connected(state, time.monotonic())
+        if media_warning:
+            media_warning = None
+            await worker.queue_frame(RTVIServerMessageFrame(data={"type": "media_status", "warning": None}))
+        logger.info("Live interview %s: WebRTC connection recovered", state.attempt_id)
+        await start_when_ready()
+
+    media_task = asyncio.get_running_loop().create_task(watch_media())
+
     async def retry_llm(delay: float) -> None:
         await asyncio.sleep(delay)
         if not flags["ending"]:
@@ -255,6 +394,18 @@ async def run_live_bot(connection, state: LiveState) -> None:
             logger.warning("Live interview switching %s to %s", failed.name, switch.service.name)
         if switches:
             await worker.queue_frames(switches)
+        if (
+            isinstance(failed, TTSService)
+            and flags["opening_sent"]
+            and not flags["opening_delivered"]
+            and not flags["opening_retry_queued"]
+        ):
+            # The opening is a queued TTS frame, not an LLM turn. If the primary
+            # voice fails before producing audio, replay it through the active
+            # fallback so the candidate still hears the first question.
+            flags["opening_retry_queued"] = True
+            logger.warning("Live interview retrying its opening through the active TTS provider")
+            await worker.queue_frame(TTSSpeakFrame(opening_utterance()))
         if flags["ending"] or not isinstance(failed, LLMService):
             return
         flags["llm_failures"] += 1
@@ -272,24 +423,40 @@ async def run_live_bot(connection, state: LiveState) -> None:
 
     @transport.event_handler("on_client_connected")
     async def on_connected(transport, client) -> None:
+        nonlocal media_warning
+        cancel_disconnect_timer()
+        state.recovery_pending_until = None
         flags["connected"] = True
         mark_connected(state, time.monotonic())
         save(state)
+        logger.info("Live interview %s: WebRTC media connected", state.attempt_id)
+        await start_when_ready()
 
     @transport.event_handler("on_client_disconnected")
     async def on_disconnected(transport, client) -> None:
-        await worker.cancel()
+        # Peer state changes are handled with a short ICE recovery grace period.
+        if not connection.is_connected():
+            await on_connection_disconnected(connection)
 
     @worker.rtvi.event_handler("on_client_ready")
     async def on_ready(rtvi) -> None:
-        if rejoining:
-            for event in state.pending_alerts:
-                await worker.queue_frame(RTVIServerMessageFrame(data=alert_message(event)))
-            state.pending_alerts.clear()
-            await worker.queue_frame(LLMMessagesAppendFrame(messages=[_note(rejoin_note(state))], run_llm=True))
-        else:
-            await worker.queue_frame(LLMRunFrame())
-        await send_progress()
+        logger.info("Live interview %s: client ready after %.2fs", state.attempt_id, time.monotonic() - setup_started)
+        flags["client_ready"] = True
+        await start_when_ready()
+
+    @connection.event_handler("track-status")
+    async def on_track_status(connection_, receiver_index: int, enabled: bool) -> None:
+        # SmallWebRTC uses receiver index 1 for the camera video transceiver.
+        if receiver_index == 1:
+            flags["camera_enabled"] = enabled
+            for event in state.tracker.client_signal(now_t(), "camera_off", not enabled):
+                await proctor.push_alert(event)
+
+    @connection.event_handler("track-ended")
+    async def on_track_ended(connection_, track) -> None:
+        if getattr(track, "kind", None) == "video":
+            for event in state.tracker.client_signal(now_t(), "camera_off", True):
+                await proctor.push_alert(event)
 
     @worker.rtvi.event_handler("on_client_message")
     async def on_message(rtvi, message) -> None:
@@ -321,12 +488,17 @@ async def run_live_bot(connection, state: LiveState) -> None:
         logger.exception("Live interview pipeline for attempt %s failed", state.attempt_id)
     finally:
         ticker_task.cancel()
+        media_task.cancel()
+        cancel_disconnect_timer()
         remove_fallback_listener(proctor.use_fallback_rate)
         active_workers.pop(state.attempt_id, None)
         now = time.monotonic()
         state.messages = context.get_messages()
         if state.ended_reason:
             end_state(state, state.ended_reason, now)
+        elif flags["connection_lost"]:
+            state.status = "waiting_rejoin"
+            state.rejoin_deadline = now + settings.live_rejoin_seconds
         elif flags["connected"]:
             mark_disconnected(state, now)
         else:

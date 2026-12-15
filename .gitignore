@@ -1,7 +1,12 @@
 __pycache__/
 *.pyc
 venv/
+.venv/
 .env
+.env.*
+!.env.example
+/.tools/
+/config/keys/
 *.db
 node_modules/
 dist/

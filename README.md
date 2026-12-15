@@ -28,7 +28,7 @@ backend/
   test_llm_interviewer.py  # manual script: exercises the LLM + agent loop
   test_tts_comparison.py   # manual script: benchmarks Supertonic vs. Sarvam
 frontend/
-  hr-portal/             # unified student login, preparation, practice (port 5173)
+  hr-portal/             # unified student login, preparation, practice (port 5174)
   candidate-app/         # redirects old links to the unified student workspace
 docker-compose.yml       # Postgres 16 for local dev
 ```
@@ -74,16 +74,21 @@ no Alembic yet.
 cd backend
 python -m venv venv
 venv\Scripts\activate          # source venv/bin/activate on macOS/Linux
-pip install -r requirements.txt
+pip install -r requirements.txt -r requirements-local.txt
 copy .env.example .env         # cp on macOS/Linux — then set JWT_SECRET
+python prepare_speech.py      # download local Whisper and Piper models
+python prepare_vision.py       # download local YOLO and MediaPipe models
 uvicorn app.main:app --reload
 ```
 
-API on http://localhost:8000, interactive docs at http://localhost:8000/docs.
+API on http://localhost:8001, interactive docs at http://localhost:8001/docs.
 
 Set a real `JWT_SECRET` in `.env` before doing anything beyond local poking.
-The LLM/STT/TTS keys are only needed for the voice phases — auth, sessions, and
-question drafting work without them.
+Authentication and manually supplied practice sessions work without provider
+keys. Resume analysis, AI question drafting, live interviewer responses, and
+scoring require `LLM_API_KEY`. Local Whisper and Piper provide speech
+recognition and playback without speech API keys; `SARVAM_API_KEY` enables the
+cloud speech providers with local failover.
 
 ## 3. Student workspace
 
@@ -92,9 +97,9 @@ The student workspace is the single frontend. It reads `VITE_API_URL` from
 
 ```bash
 cd frontend/hr-portal
-npm install
+npm ci
 cp .env.example .env
-npm run dev                    # http://localhost:5173
+npm run dev                    # http://localhost:5174
 ```
 
 `npm run build` emits to `dist/`; `npm run preview` serves that build.
@@ -152,10 +157,10 @@ python test_tts_comparison.py     # needs a local Supertonic server + SARVAM_API
 
 Set `LLM_API_KEY` (Gemini) and `SARVAM_API_KEY` in `backend/.env`.
 Keep keys on the backend; `.env` is ignored by Git. Restart the API after editing keys.
-The default Gemini model is `gemini-3.8-flash`. New sessions use Sarvam for both
-speech recognition (`saaras:v3`) and speech playback (`bulbul:v3`, voice `shubh`).
-Sarvam calls fall back to local Whisper/Piper if unavailable. Groq LLM fallback runs
-only if `FALLBACK_API_KEY` is explicitly configured. Existing sessions also use Sarvam first when its key is configured, then local speech.
+The default Gemini model is `gemini-3.8-flash`. Live sessions use local Whisper and
+Piper by default for a faster start. Set `LIVE_SPEECH_MODE=sarvam` to use Sarvam for
+speech recognition (`saaras:v3`) and playback (`bulbul:v3`, voice `shubh`), with
+local speech as fallback. Groq LLM fallback runs only if `FALLBACK_API_KEY` is set.
 
 Upload a resume and either paste a job description or upload a JD file, then
 click **Generate questions with AI**. Pasted text takes precedence over the JD
@@ -184,14 +189,16 @@ LOCAL_STT_MODEL=small
 LOCAL_STT_LANGUAGE=en
 LOCAL_TTS_VOICE=en_US-lessac-medium
 LOCAL_SPEECH_THREADS=2
+LIVE_SPEECH_MODE=local
 ```
 
 Visit http://localhost:5174. Upload a resume, paste the JD, generate questions,
 create the interview, then click **Start live interview**, allow the camera and
 microphone, and click **Join interview**. Use Chrome, Edge, or Firefox.
 AI generation/scoring still uses Gemini (`LLM_API_KEY`); local speech does not
-replace the LLM. `SARVAM_API_KEY` can remain blank. If populated, Sarvam is tried
-first; errors (including exhausted credits) fall back to the local models.
+replace the LLM. Live interviews use local Piper/Whisper by default so joining
+doesn't wait for a cloud speech connection. Set `LIVE_SPEECH_MODE=sarvam` to use
+Sarvam first with local speech fallback; `SARVAM_API_KEY` is required for that mode.
 No Groq/ElevenLabs speech fallback is used. A configured Groq LLM fallback is
 independent of speech.
 
@@ -237,3 +244,22 @@ camera frames (1–2 fps) ─▶ YOLO11n (phone, people) + MediaPipe Face Landma
   (not localhost) WebRTC will need STUN/TURN servers, which are not configured.
 - **Tests:** `cd backend && venv/bin/python -m unittest test_live_*` and
   `cd frontend/hr-portal && npm test`.
+
+## Power BI Embedded analytics
+
+The student workspace includes an optional `/analytics` report page. The backend
+uses a Microsoft Entra service principal to request a short-lived Power BI embed
+token for the authenticated student. Set `POWERBI_TENANT_ID`, `POWERBI_CLIENT_ID`,
+`POWERBI_CLIENT_SECRET`, `POWERBI_WORKSPACE_ID`, and `POWERBI_REPORT_ID` in
+`backend/.env`; the default RLS role name is `StudentAccess`. Never put the client
+secret in a `VITE_` variable or browser code.
+
+Before enabling it, register the service principal, allow it to use Power BI APIs
+in the tenant settings, add it to the report workspace, and create/publish a report
+and semantic model. The model must define the configured RLS role and filter its
+student key against the effective username sent by the app (`User.id`). Use
+aggregate practice metrics for the report; avoid importing resumes and raw
+transcripts. The sample database configuration is local SQLite, so a deployed
+Power BI service needs a reachable reporting source or an intentional data sync.
+Production embedding requires Power BI Embedded/Fabric capacity. Do not use
+"Publish to web" for student data because it makes reports public.

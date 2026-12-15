@@ -56,6 +56,10 @@ class IncidentTrackerTests(unittest.TestCase):
         self.assertEqual(event.message, "Phone detected — please put it away.")
         self.assertTrue(event.speak)
 
+    def test_phone_is_detected_at_webcam_friendly_confidence(self):
+        events = self.feed([0.0, 0.5], lambda _t: obs(phone=0.35))
+        self.assertEqual([event.incident for _, event in events], ["phone_detected"])
+
     def test_nudge_cooldown(self):
         def phone_at(t):
             return obs(phone=0.9 if t in (0, 0.5, 30.0, 30.5, 70.5, 71.0) else 0.0)

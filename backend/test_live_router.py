@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.deps import get_current_user, get_db
 from app.live import state as live_state
+from app.live.interviewer import FIRST_QUESTION
 from app.live.state import mark_disconnected
 from app.main import app
 from app.models import LiveInterview, PracticeAttempt
@@ -39,6 +40,7 @@ class LiveRouterTests(unittest.TestCase):
     def offer(self, session_id=None, body=OFFER):
         return self.client.post(f"/live/sessions/{session_id or self.session.id}/offer", json=body)
 
+
     def test_offer_requires_owned_session(self):
         self.assertEqual(self.offer(self.other_session.id).status_code, 404)
 
@@ -49,7 +51,7 @@ class LiveRouterTests(unittest.TestCase):
         attempt = self.db.query(PracticeAttempt).filter_by(session_id=self.session.id).one()
         self.assertIsNotNone(self.db.get(LiveInterview, attempt.id))
         state = live_state.registry[attempt.id]
-        self.assertEqual(state.questions, [q.text for q in self.session.questions])
+        self.assertEqual(state.questions, [FIRST_QUESTION, *[q.text for q in self.session.questions]])
         self.assertEqual(state.messages[0]["role"], "system")
 
     def test_second_tab_rejected(self):
@@ -58,12 +60,14 @@ class LiveRouterTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json()["detail"], "This interview is already open in another tab.")
 
-    def test_other_session_running_rejected(self):
+
+    def test_other_session_running_does_not_block_this_interview(self):
         self.offer()
         live_state.registry[next(iter(live_state.registry))].session_id = 999
         response = self.offer()
-        self.assertEqual(response.status_code, 409)
-        self.assertEqual(response.json()["detail"], "Another live interview is running on this server.")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.db.query(PracticeAttempt).filter_by(session_id=self.session.id).count(), 2)
+        self.assertEqual(self.db.query(PracticeAttempt).count(), 2)
 
     def test_rejoin_reuses_attempt(self):
         self.offer()
@@ -111,6 +115,25 @@ class LiveRouterTests(unittest.TestCase):
 
     def test_end_without_interview_is_404(self):
         self.assertEqual(self.client.post(f"/live/sessions/{self.session.id}/end").status_code, 404)
+
+    def test_integrity_signals_are_reported_and_persisted_over_http(self):
+        self.offer()
+        state = next(iter(live_state.registry.values()))
+        response = self.client.post(f"/live/sessions/{self.session.id}/integrity", json={
+            "kind": "tab_switch", "active": True,
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["counts"]["tab_switch"], 1)
+        self.assertEqual(response.json()["alert"]["type"], "proctor_alert")
+        self.db.refresh(self.db.get(LiveInterview, state.attempt_id))
+        row = self.db.get(LiveInterview, state.attempt_id)
+        self.assertIn('"tab_switch": 1', row.integrity_json)
+
+    def test_media_status_reports_missing_server_camera_frames(self):
+        self.offer()
+        response = self.client.get(f"/live/sessions/{self.session.id}/media-status")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(response.json()["received"])
 
     def test_patch_forwards_candidates(self):
         with patch("app.routers.live.request_handler.handle_patch_request", AsyncMock()) as handle_patch:
