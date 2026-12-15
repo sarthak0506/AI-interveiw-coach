@@ -5,7 +5,7 @@ import { fetchJson } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 
 export default function LoginPage() {
-  const { isAuthenticated, login } = useAuth();
+  const { isAuthenticated, login, sessionExpired } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
@@ -48,6 +48,9 @@ export default function LoginPage() {
 
   return (
     <AuthLayout title="Welcome back" subtitle="Sign in to continue your interview practice.">
+      {sessionExpired && !error && (
+        <Alert tone="error">Your sign-in has expired. Please sign in again to continue.</Alert>
+      )}
       {location.state?.registered && (
         <Alert tone="success">Account created successfully. You can now sign in.</Alert>
       )}

@@ -6,24 +6,8 @@ import { fetchJson } from "../api/client";
 import CallRoom from "../live/CallRoom";
 import { callReducer, initialCallState, isRejoinable } from "../live/callState";
 import PreJoin from "../live/PreJoin";
+import { connectErrorMessage } from "../live/connectErrors";
 import { useLiveClient } from "../live/useLiveClient";
-
-const CONNECT_ERROR = "Couldn't connect to the interview. Check that the app is running and try again.";
-
-async function connectErrorMessage(error) {
-  const response = error instanceof Response ? error : error?.response instanceof Response ? error.response : null;
-  if (response) {
-    const data = await response.clone().json().catch(() => null);
-    if (data?.detail) return data.detail;
-    if (response.status === 401) return "Your sign-in has expired. Sign in again, then rejoin.";
-  }
-  if (typeof error?.message === "string" && error.message.includes("Interview setup took longer")) return error.message;
-  if (error?.status === 409 && /previous connection is still closing/i.test(error?.message || "")) return error.message;
-  if (error?.status === 409) return "This interview is already open. Close the other interview tab, then try again.";
-  if (error?.status === 401) return "Your sign-in has expired. Sign in again, then rejoin.";
-  if (typeof error?.message === "string" && /already open|Another live interview|previous connection is still closing/i.test(error.message)) return error.message;
-  return CONNECT_ERROR;
-}
 
 export default function LiveInterviewPage() {
   const { sessionId } = useParams();

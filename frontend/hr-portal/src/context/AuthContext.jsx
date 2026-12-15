@@ -1,6 +1,6 @@
-import { createContext, useContext, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 
-import { setApiToken } from "../api/client";
+import { setApiToken, setUnauthorizedHandler } from "../api/client";
 
 const TOKEN_KEY = "ai-interview-coach-token";
 const AuthContext = createContext(null);
@@ -16,26 +16,40 @@ export function AuthProvider({ children }) {
     return storedToken;
   });
 
+  const [sessionExpired, setSessionExpired] = useState(false);
+
   const login = (newToken) => {
     localStorage.setItem(TOKEN_KEY, newToken);
     setApiToken(newToken);
+    setSessionExpired(false);
     setToken(newToken);
   };
 
-  const logout = () => {
+  const logout = useCallback(() => {
     localStorage.removeItem(TOKEN_KEY);
     setApiToken(null);
     setToken(null);
-  };
+  }, []);
+
+  // When the server rejects the saved token, sign out; ProtectedRoute then sends the
+  // student to the login page, and back to the same page after they sign in.
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setSessionExpired(true);
+      logout();
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [logout]);
 
   const value = useMemo(
     () => ({
       token,
       isAuthenticated: Boolean(token),
+      sessionExpired,
       login,
       logout,
     }),
-    [token],
+    [token, sessionExpired, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
