@@ -4,6 +4,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import ProtectedRoute from "./components/ProtectedRoute";
 import { useAuth } from "./context/AuthContext";
 import CreateSessionPage from "./pages/CreateSessionPage";
+import AnalyticsPage from "./pages/AnalyticsPage";
 import DashboardPage from "./pages/DashboardPage";
 import LoginPage from "./pages/LoginPage";
 import PracticePage from "./pages/PracticePage";
@@ -26,6 +27,7 @@ export default function App() {
       <Route element={<ProtectedRoute />}>
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/sessions/new" element={<CreateSessionPage />} />
+        <Route path="/analytics" element={<AnalyticsPage />} />
         <Route path="/practice/:sessionId" element={<PracticePage />} />
         <Route path="/practice/:sessionId/live" element={<Suspense fallback={<p className="py-16 text-center text-sm text-slate-600">Opening the interview room…</p>}><LiveInterviewPage /></Suspense>} />
       </Route>

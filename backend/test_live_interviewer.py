@@ -1,7 +1,9 @@
 import unittest
 
 from app.live.interviewer import (
+    FIRST_QUESTION,
     TOOLS,
+    build_live_questions,
     build_system_prompt,
     follow_up_limit_note,
     handle_end_interview,
@@ -9,6 +11,7 @@ from app.live.interviewer import (
     llm_failure_action,
     idle_note,
     note_bot_turn,
+    opening_utterance,
     rejoin_note,
     strip_system_lines,
     time_up_note,
@@ -20,11 +23,18 @@ def make_state(questions=("Tell me about RAG.", "Why this team?")):
     return LiveState(attempt_id=1, session_id=1, user_id=1, questions=list(questions))
 
 
-def answer(state, text="An answer."):
+def answer(state, text="This is a complete answer."):
     state.transcript.append(TranscriptEntry("candidate", text, 1.0, state.question_index))
 
 
 class InterviewerTests(unittest.TestCase):
+    def test_live_interview_starts_with_professional_introduction_question(self):
+        planned = ["Describe a recent project.", "How do you debug an API?"]
+        self.assertEqual(build_live_questions(planned), [FIRST_QUESTION, *planned])
+        opening = opening_utterance()
+        self.assertLess(opening.index("Hello and welcome"), opening.index("I'm your AI interviewer"))
+        self.assertTrue(opening.endswith(FIRST_QUESTION))
+
     def test_prompt_contains_rules_and_questions(self):
         prompt = build_system_prompt("Python AI engineer.", "Built RAG APIs.", ["Tell me about RAG.", "Why this team?"])
         for text in ("Tell me about RAG.", "Why this team?", "next_question", "end_interview", "untrusted"):
@@ -57,6 +67,13 @@ class InterviewerTests(unittest.TestCase):
         self.assertEqual(state.question_index, 0)
         state.idle_checkins = 2  # both silence check-ins used: moving on is allowed
         self.assertEqual(handle_next_question(state)["question_number"], 2)
+
+    def test_next_question_rejects_a_short_transcription_fragment(self):
+        state = make_state()
+        answer(state, "Yes, SQL.")
+        result = handle_next_question(state)
+        self.assertIn("too brief", result["error"])
+        self.assertEqual(state.question_index, 0)
 
     def test_prompt_says_question_one_is_current(self):
         prompt = build_system_prompt("JD", "CV", ["Q1", "Q2"])

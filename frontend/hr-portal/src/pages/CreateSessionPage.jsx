@@ -3,6 +3,9 @@ import { Link, useNavigate } from "react-router-dom";
 
 import { fetchJson } from "../api/client";
 import AppShell from "../components/AppShell";
+import MatchOverview from "../components/MatchOverview";
+import PageHero from "../components/PageHero";
+import { createStep } from "../components/sessionView";
 
 const emptyQuestion = () => ({
   id: crypto.randomUUID(),
@@ -126,137 +129,88 @@ export default function CreateSessionPage() {
     });
   };
 
+  const step = createStep({ analysis, questions });
+  const pickFile = (key) => (event) => {
+    setFiles((current) => ({ ...current, [key]: event.target.files?.[0] || null }));
+    setAnalysis(null);
+  };
+
   return (
     <AppShell>
-      <div className="mb-8">
-        <Link to="/dashboard" className="text-sm font-medium text-brand-700 hover:underline">
-          ← Back to my practice
-        </Link>
-        <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900">
-          Create practice interview
-        </h1>
-        <p className="mt-1 text-sm text-slate-600">
-          Upload a role and resume, review the AI match, then practice the questions it drafts.
-        </p>
-      </div>
+      <PageHero
+        back={{ to: "/dashboard", label: "Back to my practice" }}
+        title="Create practice interview"
+        subtitle="Upload a role and your resume, review the AI match, then practice the questions it drafts."
+      >
+        <StepBar step={step} />
+      </PageHero>
 
       {error && (
-        <div role="alert" className="mb-6 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+        <div role="alert" className="mb-6 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
           <p>{error}</p>
           {createdSession && (
-            <Link to="/dashboard" className="mt-3 inline-block font-semibold underline">
-              Go to dashboard
-            </Link>
+            <Link to="/dashboard" className="mt-3 inline-block font-semibold underline">Go to dashboard</Link>
           )}
         </div>
       )}
 
       <form onSubmit={handleSubmit} className="space-y-6">
-        <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-panel">
-          <h2 className="text-lg font-semibold text-slate-900">Role and resume</h2>
-          <div className="mt-5 grid gap-5 sm:grid-cols-2">
-            <div>
-              <label htmlFor="job_description_file" className="field-label">Job description file (optional if pasted below)</label>
-              <input
-                id="job_description_file"
-                type="file"
-                accept=".pdf,.docx,.txt"
-                onChange={(event) => {
-                  setFiles((current) => ({ ...current, job_description: event.target.files?.[0] || null }));
-                  setAnalysis(null);
-                }}
-                className="field-input file:mr-3 file:border-0 file:bg-transparent file:text-sm file:font-semibold"
-              />
-            </div>
-            <div>
-              <label htmlFor="resume_file" className="field-label">Resume file</label>
-              <input
-                id="resume_file"
-                type="file"
-                accept=".pdf,.docx,.txt"
-                onChange={(event) => {
-                  setFiles((current) => ({ ...current, resume: event.target.files?.[0] || null }));
-                  setAnalysis(null);
-                }}
-                className="field-input file:mr-3 file:border-0 file:bg-transparent file:text-sm file:font-semibold"
-              />
-            </div>
-            <div className="sm:col-span-2 flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={analyzeDocuments}
-                disabled={analyzing || submitting || (!files.job_description && !form.jd_text.trim()) || !files.resume}
-                className="btn-primary"
-              >
-                {analyzing ? "Reviewing documents…" : "Generate questions with AI"}
-              </button>
-              <p className="text-sm text-slate-500">PDF, DOCX, or TXT; 8 MB max per file.</p>
-            </div>
-            {analysis && (
-              <div className="sm:col-span-2 border-y border-slate-200 py-5">
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div>
-                    <p className="text-sm font-semibold uppercase tracking-wide text-brand-700">Resume and role match</p>
-                    <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-700">{analysis.summary}</p>
-                  </div>
-                  <div className="min-w-24 text-right">
-                    <span className="text-3xl font-bold tabular-nums text-slate-900">{analysis.score}</span>
-                    <span className="text-sm text-slate-500"> / 100</span>
-                  </div>
-                </div>
-                <div className="mt-4 grid gap-5 md:grid-cols-3">
-                  <InsightList title="Relevant strengths" items={analysis.strengths} />
-                  <InsightList title="Skills to build" items={analysis.gaps} />
-                  <InsightList title="Study plan" items={analysis.study_plan} />
-                </div>
-              </div>
-            )}
-            <div className="sm:col-span-2">
-              <label htmlFor="jd_text" className="field-label">Job description</label>
-              <textarea
-                id="jd_text"
-                name="jd_text"
-                required
-                rows={8}
-                value={form.jd_text}
-                onChange={updateField}
-                className="field-input resize-y"
-                placeholder="Paste the complete job description here…"
-              />
-            </div>
+        <section className="rounded-3xl bg-white p-6 shadow-panel ring-1 ring-slate-200 sm:p-7">
+          <SectionTitle number={1} title="Role and resume" subtitle="PDF, DOCX or TXT, up to 8 MB each." />
+          <div className="mt-5 grid gap-4 sm:grid-cols-2">
+            <FileTile id="resume_file" label="Your resume" hint="Required" required file={files.resume} onChange={pickFile("resume")} icon={<UserIcon />} />
+            <FileTile id="job_description_file" label="Job description file" hint="Optional if you paste it below" file={files.job_description} onChange={pickFile("job_description")} icon={<BriefcaseIcon />} />
+          </div>
+          <label htmlFor="jd_text" className="field-label mt-5">Or paste the job description</label>
+          <textarea
+            id="jd_text"
+            name="jd_text"
+            required
+            rows={7}
+            value={form.jd_text}
+            onChange={updateField}
+            className="field-input resize-y"
+            placeholder="Paste the complete job description here…"
+          />
+          <div className="mt-5 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={analyzeDocuments}
+              disabled={analyzing || submitting || (!files.job_description && !form.jd_text.trim()) || !files.resume}
+              className="btn-primary px-5 py-3 text-base"
+            >
+              <SparkleIcon /> {analyzing ? "Reviewing your documents…" : "Generate questions with AI"}
+            </button>
+            {!files.resume && <p className="text-sm text-slate-500">Add your resume to continue.</p>}
           </div>
         </section>
 
-        <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-panel">
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <h2 className="text-lg font-semibold text-slate-900">Questions</h2>
-              <p className="mt-1 text-sm text-slate-500">AI drafts questions from your resume and job description. Review or edit them before practice.</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setQuestions((current) => [...current, emptyQuestion()])}
-              className="btn-secondary shrink-0"
-            >
-              Add question
+        {analysis && (
+          <section className="rounded-3xl bg-white p-6 shadow-panel ring-1 ring-slate-200 sm:p-7">
+            <SectionTitle number={2} title="Your AI match" subtitle="How your resume lines up with this role." />
+            <div className="mt-5"><MatchOverview score={analysis.score} report={analysis} /></div>
+          </section>
+        )}
+
+        <section className="rounded-3xl bg-white p-6 shadow-panel ring-1 ring-slate-200 sm:p-7">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <SectionTitle number={analysis ? 3 : 2} title="Questions" subtitle="Drafted from your resume and the role. Edit, add or remove before you practice." />
+            <button type="button" onClick={() => setQuestions((current) => [...current, emptyQuestion()])} className="btn-secondary shrink-0">
+              + Add question
             </button>
           </div>
 
-          <div className="mt-5 space-y-4">
+          <div className="mt-5 space-y-3">
             {questions.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-slate-300 p-5 text-center text-sm text-slate-500">
-                Upload your resume, paste the job description, then click Generate questions with AI.
+              <p className="rounded-2xl border-2 border-dashed border-slate-200 p-6 text-center text-sm text-slate-500">
+                Add your resume and the job description, then click <span className="font-semibold text-brand-700">Generate questions with AI</span>.
               </p>
             ) : (
               questions.map((question, index) => (
-                <div
-                  key={question.id}
-                  className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:grid-cols-[1fr_180px_auto] sm:items-end"
-                >
+                <div key={question.id} className="grid gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-[auto_1fr_180px_auto] sm:items-end">
+                  <span className="hidden h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-violet-500 text-sm font-bold text-white shadow-glow sm:flex">{index + 1}</span>
                   <div>
-                    <label htmlFor={`question-${question.id}`} className="field-label">
-                      Question {index + 1}
-                    </label>
+                    <label htmlFor={`question-${question.id}`} className="field-label">Question {index + 1}</label>
                     <input
                       id={`question-${question.id}`}
                       value={question.text}
@@ -283,7 +237,7 @@ export default function CreateSessionPage() {
                   <button
                     type="button"
                     onClick={() => removeQuestion(question.id)}
-                    className="rounded-lg px-3 py-2.5 text-sm font-semibold text-red-700 transition hover:bg-red-50"
+                    className="rounded-xl px-3 py-2.5 text-sm font-semibold text-red-700 transition hover:bg-red-50"
                     aria-label={`Remove question ${index + 1}`}
                   >
                     Remove
@@ -294,10 +248,10 @@ export default function CreateSessionPage() {
           </div>
         </section>
 
-        <div className="flex justify-end gap-3">
+        <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
           <Link to="/dashboard" className="btn-secondary">Cancel</Link>
-          <button type="submit" disabled={submitting || analyzing || Boolean(createdSession) || !questions.some((question) => question.text.trim())} className="btn-primary">
-            {submitting ? "Saving practice…" : "Create practice interview"}
+          <button type="submit" disabled={submitting || analyzing || Boolean(createdSession) || !questions.some((question) => question.text.trim())} className="btn-primary px-5 py-3 text-base">
+            {submitting ? "Saving practice…" : "Create practice interview"} <span aria-hidden="true">→</span>
           </button>
         </div>
       </form>
@@ -305,17 +259,64 @@ export default function CreateSessionPage() {
   );
 }
 
-function InsightList({ title, items }) {
+const STEPS = ["Upload role and resume", "Review AI match", "Practice questions"];
+
+function StepBar({ step }) {
   return (
-    <div>
-      <h3 className="text-sm font-semibold text-slate-800">{title}</h3>
-      {items?.length ? (
-        <ul className="mt-2 space-y-1.5 text-sm leading-5 text-slate-600">
-          {items.map((item) => <li key={item}>{item}</li>)}
-        </ul>
-      ) : (
-        <p className="mt-2 text-sm text-slate-500">No clear evidence found in these documents.</p>
-      )}
+    <ol className="mt-6 flex flex-wrap gap-2" aria-label="Progress">
+      {STEPS.map((label, index) => {
+        const number = index + 1;
+        const done = number < step;
+        const current = number === step;
+        return (
+          <li key={label} aria-current={current ? "step" : undefined}
+            className={`flex items-center gap-2 rounded-full py-1.5 pl-1.5 pr-3.5 text-sm ${current ? "bg-white font-semibold text-brand-700 shadow-lg" : done ? "bg-white/25 text-white" : "bg-white/10 text-indigo-100"}`}>
+            <span className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${current ? "bg-gradient-to-br from-brand-600 to-violet-600 text-white" : done ? "bg-emerald-400 text-emerald-950" : "bg-white/20 text-white"}`}>
+              {done ? "✓" : number}
+            </span>
+            {label}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function SectionTitle({ number, title, subtitle }) {
+  return (
+    <div className="flex items-start gap-3">
+      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-brand-100 text-sm font-bold text-brand-700">{number}</span>
+      <div>
+        <h2 className="text-lg font-bold text-slate-900">{title}</h2>
+        {subtitle && <p className="text-sm text-slate-500">{subtitle}</p>}
+      </div>
     </div>
   );
 }
+
+function formatSize(bytes) {
+  return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function FileTile({ id, label, hint, required = false, file, onChange, icon }) {
+  return (
+    <label htmlFor={id}
+      className={`flex min-w-0 cursor-pointer items-center gap-3 rounded-2xl border-2 border-dashed p-3.5 transition sm:gap-4 sm:p-4 focus-within:ring-2 focus-within:ring-brand-500 focus-within:ring-offset-2 ${file ? "border-emerald-300 bg-emerald-50" : "border-brand-200 bg-brand-50/50 hover:border-brand-400 hover:bg-brand-50"}`}>
+      <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-white shadow-glow ${file ? "bg-emerald-500" : "bg-gradient-to-br from-brand-500 to-fuchsia-500"}`}>
+        {file ? <CheckIcon /> : icon}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block font-semibold text-slate-900">{label}{required && <span className="text-rose-600"> *</span>}</span>
+        <span className={`block truncate text-xs ${file ? "font-medium text-emerald-800" : "text-slate-500"}`}>{file ? `${file.name} · ${formatSize(file.size)}` : hint}</span>
+      </span>
+      <span className="hidden shrink-0 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-brand-700 shadow-sm ring-1 ring-brand-200 sm:inline">{file ? "Change" : "Choose file"}</span>
+      <input id={id} type="file" accept=".pdf,.docx,.txt" onChange={onChange} className="sr-only" aria-label={`${label}${required ? " (required)" : " (optional)"}`} />
+    </label>
+  );
+}
+
+const iconProps = { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true };
+const UserIcon = () => <svg {...iconProps}><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg>;
+const BriefcaseIcon = () => <svg {...iconProps}><rect x="3" y="7" width="18" height="13" rx="2" /><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 13h18" /></svg>;
+const CheckIcon = () => <svg {...iconProps}><path d="M5 12l5 5L20 7" /></svg>;
+const SparkleIcon = () => <svg {...iconProps} width={18} height={18}><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" /></svg>;

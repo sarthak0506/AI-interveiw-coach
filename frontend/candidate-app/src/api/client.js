@@ -1,4 +1,4 @@
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8001";
 const TOKEN_KEY = "candidateAccessToken";
 let accessToken = typeof localStorage === "undefined" ? null : localStorage.getItem(TOKEN_KEY);
 

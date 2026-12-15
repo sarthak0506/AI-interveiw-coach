@@ -5,6 +5,7 @@ import {
 } from "@pipecat-ai/client-react";
 import { useEffect, useRef, useState } from "react";
 
+import { fetchJson } from "../api/client";
 import { formatClock as formatTime } from "./callState";
 
 
@@ -18,11 +19,12 @@ function useCallClock(progress) {
   return (progress?.elapsed || 0) + extra;
 }
 
-export default function CallRoom({ call, dispatch, connecting, onEnd, ending, reportIntegrity }) {
+export default function CallRoom({ sessionId, call, dispatch, connecting, onEnd, ending, reportIntegrity }) {
   const { enableMic, isMicEnabled } = usePipecatClientMicControl();
   const { enableCam, isCamEnabled } = usePipecatClientCamControl();
   const [captions, setCaptions] = useState(true);
   const transcriptEnd = useRef(null);
+  const lastTranscriptText = call.transcript.at(-1)?.text;
   const seconds = useCallClock(call.progress);
   const alertTotal = Object.values(call.counts).reduce((sum, value) => sum + value, 0);
   const alert = call.alerts[0];
@@ -41,7 +43,7 @@ export default function CallRoom({ call, dispatch, connecting, onEnd, ending, re
 
   useEffect(() => {
     transcriptEnd.current?.scrollIntoView({ block: "end" });
-  }, [call.transcript.length]);
+  }, [call.transcript.length, lastTranscriptText, call.partialUserText]);
 
   useEffect(() => {
     if (connecting) return undefined;
@@ -57,6 +59,29 @@ export default function CallRoom({ call, dispatch, connecting, onEnd, ending, re
       window.removeEventListener("focus", onFocus);
     };
   }, [connecting, reportIntegrity]);
+
+  useEffect(() => {
+    if (connecting) return undefined;
+    let active = true;
+    const check = async () => {
+      const result = await fetchJson(`/live/sessions/${sessionId}/media-status`).catch(() => null);
+      if (!active || !result) return;
+      dispatch({
+        type: "server-message",
+        data: {
+          type: "media_status",
+          warning: result.status === "waiting_rejoin"
+            ? "The interview connection was lost. Rejoin to continue."
+            : result.status === "live" && !result.received
+              ? "Camera feed is not reaching the interview server; integrity monitoring is paused."
+              : null,
+        },
+      });
+    };
+    check();
+    const timer = window.setInterval(check, 3000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [connecting, dispatch, sessionId]);
 
   const toggleCamera = () => {
     const next = !isCamEnabled;
@@ -84,6 +109,9 @@ export default function CallRoom({ call, dispatch, connecting, onEnd, ending, re
           <PipecatClientVideo participant="local" fit="cover" mirror className="h-full w-full" />
           {!isCamEnabled && <div className="absolute inset-0 flex items-center justify-center bg-[#3c4043] text-sm text-slate-200">Your camera is off</div>}
           <span className="absolute left-3 top-3 rounded bg-black/50 px-2 py-1 text-xs">You</span>
+          {call.mediaWarning && <div role="status" className="absolute left-1/2 top-4 w-[min(92%,520px)] -translate-x-1/2 rounded-xl bg-amber-500/95 px-4 py-3 text-center text-sm font-semibold text-black shadow-lg">
+            {call.mediaWarning}
+          </div>}
           {alert && <div role="alert" className="absolute left-1/2 top-4 w-[min(92%,520px)] -translate-x-1/2 rounded-xl bg-red-600/95 px-4 py-3 text-center text-sm font-semibold shadow-lg">
             ⚠ {alert.message}
           </div>}
@@ -103,6 +131,10 @@ export default function CallRoom({ call, dispatch, connecting, onEnd, ending, re
                 <p className={`text-xs font-semibold ${line.speaker === "you" ? "text-emerald-300" : "text-[#8ab4f8]"}`}>{line.speaker === "you" ? "You" : "Interviewer"}</p>
                 <p className="text-slate-100">{line.text}</p>
               </li>)}
+              {call.partialUserText && <li key="live-user-transcript" aria-live="polite">
+                <p className="text-xs font-semibold text-emerald-300">You · live</p>
+                <p className="text-slate-100">{call.partialUserText}</p>
+              </li>}
               <li ref={transcriptEnd} aria-hidden="true" />
             </ol>
           </section>

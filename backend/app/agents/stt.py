@@ -47,11 +47,13 @@ class GroqSTT(BaseSTT):
         filename: str = "audio.wav",
         content_type: str = "audio/wav",
     ) -> str:
+        if not settings.groq_api_key:
+            raise RuntimeError("GROQ_API_KEY is not configured")
         headers = {"Authorization": f"Bearer {settings.groq_api_key}"}
         files = {
             "file": (filename, audio_bytes, content_type),
         }
-        data = {"model": "whisper-large-v3-turbo"}
+        data = {"model": "whisper-large-v3-turbo", "response_format": "json"}
 
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.post(
@@ -146,6 +148,8 @@ class FallbackSTT(BaseSTT):
 
 def get_stt(primary_provider: str) -> BaseSTT:
     from app.agents.local_speech import LocalSTT
+    if settings.stt_mode == "groq":
+        return GroqSTT()
     if primary_provider not in {"sarvam", "whisper", "seamless", "local"}:
         raise ValueError(f"Unsupported STT provider: {primary_provider}")
     local = LocalSTT()

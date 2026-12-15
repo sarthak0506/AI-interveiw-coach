@@ -29,9 +29,9 @@ class SarvamTTS(BaseTTS):
         payload = {
             "text": text,
             "language_code": settings.sarvam_target_language,
-            "output_audio_codec": "wav",
             "speaker": settings.sarvam_speaker,
             "model": settings.sarvam_model,
+            "output_audio_codec": "wav",
         }
 
         async with httpx.AsyncClient(timeout=60.0) as client:
@@ -106,9 +106,13 @@ class FallbackTTS(BaseTTS):
 
 def get_tts(primary_provider: str) -> BaseTTS:
     from app.agents.local_speech import LocalTTS
-    if primary_provider not in {"sarvam", "supertonic", "local"}:
+    if primary_provider not in {"sarvam", "supertonic", "local", "elevenlabs"}:
         raise ValueError(f"Unsupported TTS provider: {primary_provider}")
     local = LocalTTS()
-    if settings.sarvam_api_key and primary_provider != "local":
+    if primary_provider == "sarvam" and settings.sarvam_api_key:
         return FallbackTTS(SarvamTTS(), local)
+    if primary_provider == "supertonic":
+        return FallbackTTS(SupertonicTTS(), local)
+    if primary_provider == "elevenlabs" and settings.elevenlabs_api_key and settings.elevenlabs_voice_id:
+        return FallbackTTS(ElevenLabsTTS(), local)
     return local

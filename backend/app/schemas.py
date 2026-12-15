@@ -85,7 +85,12 @@ class InterviewSessionOut(BaseModel):
 
 class PracticeAnswerCreate(BaseModel):
     answer: str = Field(min_length=1, max_length=12000)
+    follow_up: bool = False
 
 
 class PracticeSpeechRequest(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
+
+
+class PracticeIntegrityEventCreate(BaseModel):
+    kind: Literal["tab_hidden", "answer_paste", "phone_visible", "multiple_people"]

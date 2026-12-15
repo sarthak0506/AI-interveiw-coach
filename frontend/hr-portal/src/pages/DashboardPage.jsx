@@ -3,6 +3,10 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { fetchJson } from "../api/client";
 import AppShell from "../components/AppShell";
+import PageHero from "../components/PageHero";
+import { matchTone } from "../components/matchView";
+import { dashboardStats, roleTitle, statusStyle } from "../components/sessionView";
+import { ScoreRing } from "../components/ui";
 import { useAuth } from "../context/AuthContext";
 
 export default function DashboardPage() {
@@ -22,13 +26,7 @@ export default function DashboardPage() {
         if (active) setSessions(data);
       })
       .catch((requestError) => {
-        if (!active) return;
-        if (requestError.message === "Could not validate credentials") {
-          logout();
-          navigate("/login", { replace: true });
-          return;
-        }
-        setError(requestError.message);
+        if (active) setError(requestError.message);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -36,7 +34,7 @@ export default function DashboardPage() {
     return () => {
       active = false;
     };
-  }, [logout, navigate]);
+  }, []);
 
   const exportData = async () => {
     try {
@@ -68,100 +66,110 @@ export default function DashboardPage() {
     }
   };
 
+  const stats = dashboardStats(sessions);
+
   return (
     <AppShell>
-      <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Your practice</h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Prepare for roles, practice your answers, and follow your progress.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={exportData} disabled={accountAction} className="btn-secondary">Export my data</button>
-          <button type="button" onClick={deleteAccount} disabled={accountAction} className="btn-secondary text-red-700">Delete account</button>
-          <Link to="/sessions/new" className="btn-primary">Start new practice</Link>
-        </div>
-      </div>
+      <PageHero
+        title="Your practice"
+        subtitle="Prepare for roles, practice your answers, and follow your progress."
+        actions={<Link to="/sessions/new" className="btn-light"><PlusIcon /> Start new practice</Link>}
+        stats={loading ? [] : [
+          { label: "Practices", value: stats.practices },
+          { label: "Best match", value: stats.bestMatch ?? "—" },
+          { label: "Average match", value: stats.averageMatch ?? "—" },
+        ]}
+      />
 
       {newSessionId && (
-        <div className="mb-6 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
-          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-            <div className="min-w-0">
-              <p className="font-semibold text-emerald-900">Practice plan created</p>
-              <p className="mt-1 text-sm text-emerald-800">Your new interview is saved in this account.</p>
-            </div>
-            <Link to={`/practice/${newSessionId}`} className="btn-secondary shrink-0">Open practice</Link>
+        <div className="mb-6 flex flex-col justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 sm:flex-row sm:items-center">
+          <div className="min-w-0">
+            <p className="font-semibold text-emerald-900">Practice plan created</p>
+            <p className="mt-1 text-sm text-emerald-800">Your new interview is saved in this account.</p>
           </div>
+          <Link to={`/practice/${newSessionId}`} className="btn-secondary shrink-0">Open practice</Link>
         </div>
       )}
 
       {error && (
-        <div role="alert" className="mb-6 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
-          {error}
-        </div>
+        <div role="alert" className="mb-6 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</div>
       )}
 
       {loading ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-          Loading sessions…
-        </div>
+        <div className="rounded-2xl bg-white p-8 text-center text-sm text-slate-500 shadow-panel">Loading your practice…</div>
       ) : sessions.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
-          <h2 className="font-semibold text-slate-900">No practice sessions yet</h2>
-          <p className="mt-1 text-sm text-slate-600">
-            Upload a job description and resume to build your first role-specific practice interview.
-          </p>
-          <Link to="/sessions/new" className="btn-primary mt-5">
-            Create a practice interview
-          </Link>
+        <div className="rounded-3xl border-2 border-dashed border-brand-200 bg-white px-6 py-14 text-center shadow-panel">
+          <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-500 to-fuchsia-500 text-white shadow-glow"><PlusIcon size={26} /></span>
+          <h2 className="mt-4 text-lg font-bold text-slate-900">No practice interviews yet</h2>
+          <p className="mx-auto mt-1 max-w-md text-sm text-slate-600">Upload a job description and your resume to build your first role-specific practice interview.</p>
+          <Link to="/sessions/new" className="btn-primary mt-5">Create a practice interview</Link>
         </div>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
-          {sessions.map((session) => (
-            <SessionCard
-              key={session.id}
-              session={session}
-            />
-          ))}
-        </div>
+        <>
+          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-500">Your interviews</h2>
+          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {sessions.map((session) => <SessionCard key={session.id} session={session} />)}
+            <Link to="/sessions/new"
+              className="group flex min-h-56 flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-brand-200 bg-white/60 p-5 text-center transition hover:border-brand-400 hover:bg-white">
+              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-100 text-brand-700 transition group-hover:bg-gradient-to-br group-hover:from-brand-500 group-hover:to-fuchsia-500 group-hover:text-white"><PlusIcon size={22} /></span>
+              <span className="font-semibold text-slate-800">Start a new practice</span>
+              <span className="text-xs text-slate-500">New role, new questions</span>
+            </Link>
+          </div>
+        </>
       )}
+
+      <section className="mt-10 flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-panel sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-900">Your data</h2>
+          <p className="text-xs text-slate-500">Download everything you've saved, or delete your account and all practice data.</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={exportData} disabled={accountAction} className="btn-secondary py-2">Export my data</button>
+          <button type="button" onClick={deleteAccount} disabled={accountAction}
+            className="inline-flex items-center justify-center rounded-xl border border-red-200 bg-white px-4 py-2 text-sm font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-60">
+            Delete account
+          </button>
+        </div>
+      </section>
     </AppShell>
   );
 }
 
 function SessionCard({ session }) {
-  const jdPreview =
-    session.jd_text.length > 100
-      ? `${session.jd_text.slice(0, 100).trimEnd()}…`
-      : session.jd_text;
-  const createdAt = new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(session.created_at));
+  const status = statusStyle(session.status);
+  const tone = matchTone(session.match_score ?? 0);
+  const createdAt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(session.created_at));
+  const description = session.jd_text.split("\n").slice(1).join(" ").trim();
 
   return (
-    <article className="flex flex-col rounded-xl border border-slate-200 bg-white p-5 shadow-panel">
-      <div className="mb-4 flex items-start justify-between gap-3">
-        <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold capitalize text-slate-700">
-          {session.status.replaceAll("_", " ")}
-        </span>
+    <article className="group relative flex flex-col overflow-hidden rounded-2xl bg-white p-5 shadow-panel ring-1 ring-slate-200 transition hover:-translate-y-0.5 hover:shadow-lift">
+      <span className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-brand-500 via-violet-500 to-fuchsia-500" aria-hidden="true" />
+      <div className="flex items-center justify-between gap-3">
+        <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${status.className}`}>{status.label}</span>
         <span className="text-xs text-slate-500">{createdAt}</span>
       </div>
-      <p className="min-h-12 text-sm leading-6 text-slate-700">{jdPreview}</p>
-      <dl className="mt-5 grid grid-cols-2 gap-3 border-t border-slate-100 pt-4 text-sm">
-        <div>
-          <dt className="text-xs uppercase tracking-wide text-slate-500">Resume match</dt>
-          <dd className="mt-1 font-medium text-slate-800">{session.match_score == null ? "Not assessed" : `${session.match_score} / 100`}</dd>
+      <div className="mt-4 flex items-center gap-4">
+        {session.match_score != null
+          ? <ScoreRing score={session.match_score} color={tone.color} size={64} />
+          : <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs text-slate-500">No match</span>}
+        <div className="min-w-0">
+          <h3 className="truncate text-base font-bold text-slate-900">{roleTitle(session.jd_text)}</h3>
+          {session.match_score != null && <p className={`text-sm font-semibold ${tone.text}`}>{tone.label}</p>}
         </div>
-        <div>
-          <dt className="text-xs uppercase tracking-wide text-slate-500">Practice status</dt>
-          <dd className="mt-1 font-medium capitalize text-slate-800">{session.status.replaceAll("_", " ")}</dd>
-        </div>
-      </dl>
-      <Link to={`/practice/${session.id}`} className="btn-secondary mt-5 w-full">
-        Open practice
+      </div>
+      {description && <p className="mt-3 line-clamp-2 text-sm leading-6 text-slate-600">{description}</p>}
+      <Link to={`/practice/${session.id}`} className="btn-primary mt-5 w-full">
+        Open practice <span aria-hidden="true">→</span>
       </Link>
     </article>
+  );
+}
+
+function PlusIcon({ size = 16 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
+      <path d="M12 5v14M5 12h14" />
+    </svg>
   );
 }

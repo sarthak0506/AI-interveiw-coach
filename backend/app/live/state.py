@@ -29,6 +29,7 @@ class LiveState:
     session_id: int
     user_id: int
     questions: list[str]
+    client_id: str | None = None
     question_index: int = 0
     follow_ups: int = 0
     idle_checkins: int = 0
@@ -41,6 +42,8 @@ class LiveState:
     connected_since: float | None = None
     rejoin_deadline: float | None = None
     pending_alerts: list[AlertEvent] = field(default_factory=list)
+    last_video_frame_at: float | None = None
+    recovery_pending_until: float | None = None
 
 
 registry: dict[int, LiveState] = {}
