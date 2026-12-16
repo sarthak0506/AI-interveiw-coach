@@ -77,7 +77,11 @@ def _new_attempt(db: Session, session, user: User, client_id: str | None = None)
     )
     db.add(attempt)
     db.commit()
-    questions = build_live_questions([question.text for question in session.questions])
+    planned = list(session.questions)
+    questions = build_live_questions(
+        [question.text for question in planned],
+        starts_with_intro=bool(planned) and planned[0].type == "intro",
+    )
     state = LiveState(
         attempt_id=attempt.id,
         session_id=session.id,
@@ -86,7 +90,9 @@ def _new_attempt(db: Session, session, user: User, client_id: str | None = None)
         client_id=client_id,
         messages=[{
             "role": "system",
-            "content": build_system_prompt(session.jd_text, session.candidate.resume_text or "", questions),
+            "content": build_system_prompt(
+                session.jd_text, session.candidate.resume_text or "", questions, round_type=session.round_type
+            ),
         }],
     )
     registry[attempt.id] = state

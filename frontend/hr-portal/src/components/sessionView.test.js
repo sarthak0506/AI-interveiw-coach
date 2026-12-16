@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { createStep, dashboardStats, roleTitle, statusStyle } from "./sessionView";
+import { ROUNDS, createStep, dashboardStats, moveItem, roundInfo, roleTitle, statusStyle } from "./sessionView";
 
 describe("roleTitle", () => {
   it("uses the first non-empty line of the job description", () => {
@@ -36,5 +36,26 @@ describe("createStep", () => {
     expect(createStep({ analysis: null, questions: [] })).toBe(1);
     expect(createStep({ analysis: { score: 80 }, questions: [] })).toBe(2);
     expect(createStep({ analysis: { score: 80 }, questions: [{ text: "Q?" }] })).toBe(3);
+  });
+});
+
+describe("rounds", () => {
+  it("offers the four rounds with their question counts", () => {
+    expect(ROUNDS.map((round) => [round.key, round.questions])).toEqual([
+      ["screening", 5], ["hr", 5], ["technical", 6], ["full", 8],
+    ]);
+    expect(roundInfo("hr").label).toBe("HR round");
+    expect(roundInfo(null)).toBeNull();
+  });
+});
+
+describe("moveItem", () => {
+  it("moves a question up or down and ignores moves past the ends", () => {
+    const list = ["a", "b", "c"];
+    expect(moveItem(list, 2, -1)).toEqual(["a", "c", "b"]);
+    expect(moveItem(list, 0, 1)).toEqual(["b", "a", "c"]);
+    expect(moveItem(list, 0, -1)).toBe(list);
+    expect(moveItem(list, 2, 1)).toBe(list);
+    expect(list).toEqual(["a", "b", "c"]);
   });
 });

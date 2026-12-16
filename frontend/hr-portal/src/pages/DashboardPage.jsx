@@ -5,7 +5,7 @@ import { fetchJson } from "../api/client";
 import AppShell from "../components/AppShell";
 import PageHero from "../components/PageHero";
 import { matchTone } from "../components/matchView";
-import { dashboardStats, roleTitle, statusStyle } from "../components/sessionView";
+import { dashboardStats, roleTitle, roundInfo, statusStyle } from "../components/sessionView";
 import { ScoreRing } from "../components/ui";
 import { useAuth } from "../context/AuthContext";
 
@@ -138,6 +138,7 @@ export default function DashboardPage() {
 
 function SessionCard({ session }) {
   const status = statusStyle(session.status);
+  const round = roundInfo(session.round_type);
   const tone = matchTone(session.match_score ?? 0);
   const createdAt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(session.created_at));
   const description = session.jd_text.split("\n").slice(1).join(" ").trim();
@@ -146,7 +147,10 @@ function SessionCard({ session }) {
     <article className="group relative flex flex-col overflow-hidden rounded-2xl bg-white p-5 shadow-panel ring-1 ring-slate-200 transition hover:-translate-y-0.5 hover:shadow-lift">
       <span className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-brand-500 via-violet-500 to-fuchsia-500" aria-hidden="true" />
       <div className="flex items-center justify-between gap-3">
-        <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${status.className}`}>{status.label}</span>
+        <span className="flex flex-wrap gap-1.5">
+          <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${status.className}`}>{status.label}</span>
+          {round && <span className="rounded-full bg-violet-100 px-2.5 py-0.5 text-xs font-semibold text-violet-800 ring-1 ring-violet-200">{round.label}</span>}
+        </span>
         <span className="text-xs text-slate-500">{createdAt}</span>
       </div>
       <div className="mt-4 flex items-center gap-4">

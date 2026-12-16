@@ -5,13 +5,13 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 import httpx
 from sqlalchemy.orm import Session
 
-from app.agents.coach import InterviewCoach, normalize_skills
+from app.agents.coach import ROUNDS, InterviewCoach, normalize_skills
 from app.agents.documents import extract_document_text
 from app.agents.llm import LLMFallbackFailed, get_llm
 from app.config import settings
 from app.deps import get_current_user, get_db
 from app.invites import create_invite_access, get_or_create_invite_access
-from app.models import InterviewSession, Candidate, InviteAccess, PracticeAttempt, Question, SessionAssessment, User, utcnow
+from app.models import InterviewRound, InterviewSession, Candidate, InviteAccess, PracticeAttempt, Question, SessionAssessment, User, utcnow
 from app.schemas import SessionCreate, SessionOut, QuestionCreate, QuestionOut
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
@@ -102,7 +102,10 @@ async def analyze_documents(
     resume: UploadFile = File(...),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    round_type: str = Form("technical"),
 ):
+    if round_type not in ROUNDS:
+        raise HTTPException(status_code=422, detail="Choose a valid interview round: screening, hr, technical or full.")
     if not settings.llm_api_key:
         raise HTTPException(status_code=503, detail="LLM_API_KEY is not configured")
 
@@ -113,7 +116,7 @@ async def analyze_documents(
         raise HTTPException(status_code=422, detail="Paste a job description of at least 40 characters or upload a job description file.")
     resume_text = await extract_document_text(resume)
     try:
-        assessment = await InterviewCoach(get_llm()).analyze_documents(jd_text, resume_text)
+        assessment = await InterviewCoach(get_llm()).analyze_documents(jd_text, resume_text, round_type)
     except Exception as error:
         status_code, detail = _document_analysis_error(error)
         if isinstance(error, LLMFallbackFailed):
@@ -138,7 +141,7 @@ async def start_document_interview(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    result = await analyze_documents(job_description, resume, db, current_user)
+    result = await analyze_documents(job_description, resume, db, current_user, round_type="technical")
     session = _create_session(SessionCreate(**result), db, current_user)
     db.add_all([
         Question(session_id=session.id, order=index, **question)
@@ -192,6 +195,8 @@ def _create_session(payload: SessionCreate, db: Session, current_user: User) -> 
     db.add(session)
     db.flush()
     db.add(create_invite_access(session.id))
+    if payload.round_type:
+        db.add(InterviewRound(session_id=session.id, round_type=payload.round_type))
     if payload.assessment:
         assessment_data = payload.assessment
         report = {

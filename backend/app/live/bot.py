@@ -32,12 +32,14 @@ from app.config import settings
 from app.database import SessionLocal
 from app.live.interviewer import (
     LLM_APOLOGY,
+    CLOSING_LINE,
     LLM_GIVE_UP,
     TOOLS,
     follow_up_limit_note,
     handle_end_interview,
     handle_next_question,
     idle_note,
+    is_closing_line,
     llm_failure_action,
     note_bot_turn,
     opening_utterance,
@@ -207,6 +209,8 @@ async def run_live_bot(connection, state: LiveState) -> None:
         text = strip_system_lines(text)
         if not text:
             return
+        if is_closing_line(text):
+            closing_heard.set()
         if flags["opening_sent"]:
             flags["opening_delivered"] = True
         flags["llm_failures"] = 0
@@ -241,6 +245,21 @@ async def run_live_bot(connection, state: LiveState) -> None:
         flags["opening_sent"] = True
         await worker.queue_frame(TTSSpeakFrame(opening_utterance()))
 
+    closing_heard = asyncio.Event()
+
+    async def close_interview() -> None:
+        """Say the fixed thank-you line once, then end the call after it has been heard."""
+        if flags.get("closing_sent"):
+            return
+        flags["closing_sent"] = True
+        flags["ending"] = True
+        await worker.queue_frame(TTSSpeakFrame(CLOSING_LINE))
+        try:
+            await asyncio.wait_for(closing_heard.wait(), timeout=25)
+        except asyncio.TimeoutError:
+            logger.warning("Live interview %s: closing line not confirmed; ending anyway", state.attempt_id)
+        await end_live(state)
+
     async def finish_after_speech() -> None:
         await asyncio.sleep(1.0)
         for _ in range(100):
@@ -260,7 +279,7 @@ async def run_live_bot(connection, state: LiveState) -> None:
         flags["ending"] = True
         save(state)
         await params.result_callback({"ok": True}, properties=FunctionCallResultProperties(run_llm=False))
-        asyncio.get_running_loop().create_task(finish_after_speech())
+        asyncio.get_running_loop().create_task(close_interview())
 
     llm.register_function("next_question", next_question)
     llm.register_function("end_interview", end_interview)
@@ -309,8 +328,8 @@ async def run_live_bot(connection, state: LiveState) -> None:
                 time_up_at = now
                 await worker.queue_frame(LLMMessagesAppendFrame(messages=[_note(time_up_note())], run_llm=True))
             elif time_up_at is not None and now - time_up_at >= 30:
-                flags["ending"] = True
-                await end_live(state)
+                # The model never called end_interview: close politely ourselves.
+                asyncio.get_running_loop().create_task(close_interview())
 
     async def watch_media() -> None:
         """Tell the candidate when the server has stopped receiving camera frames."""
