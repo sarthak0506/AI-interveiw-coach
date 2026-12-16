@@ -25,7 +25,7 @@ class GenerationTests(unittest.TestCase):
             response = client.post('/sessions/analyze', data={'jd_text': text}, files=files)
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.json()['assessment'], result)
-            analyze.assert_awaited_once_with(text, text)
+            analyze.assert_awaited_once_with(text, text, 'technical')
             self.assertEqual(client.post('/sessions/analyze', files=files).status_code, 422)
             files['job_description'] = ('jd.txt', text, 'text/plain')
             self.assertEqual(client.post('/sessions/analyze', files=files).status_code, 200)

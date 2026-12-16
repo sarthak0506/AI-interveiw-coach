@@ -4,10 +4,12 @@ from app.live.interviewer import (
     FIRST_QUESTION,
     TOOLS,
     build_live_questions,
+    CLOSING_LINE,
     build_system_prompt,
     follow_up_limit_note,
     handle_end_interview,
     handle_next_question,
+    is_closing_line,
     llm_failure_action,
     idle_note,
     note_bot_turn,
@@ -23,11 +25,51 @@ def make_state(questions=("Tell me about RAG.", "Why this team?")):
     return LiveState(attempt_id=1, session_id=1, user_id=1, questions=list(questions))
 
 
-def answer(state, text="This is a complete answer."):
-    state.transcript.append(TranscriptEntry("candidate", text, 1.0, state.question_index))
+def answer(state, text="This is a complete answer.", followed_up=True):
+    """Record the candidate's answer; by default also the required follow-up and its reply."""
+    q = state.question_index
+    state.transcript.append(TranscriptEntry("candidate", text, 1.0, q))
+    if followed_up:
+        state.transcript.append(TranscriptEntry("bot", "Interesting. What made you choose that approach?", 2.0, q))
+        state.transcript.append(TranscriptEntry("candidate", "It kept latency low for our users.", 3.0, q))
 
 
 class InterviewerTests(unittest.TestCase):
+
+    def test_must_ask_a_follow_up_before_moving_on(self):
+        state = make_state()
+        answer(state, "I built a RAG platform with pgvector and FastAPI.", followed_up=False)
+        result = handle_next_question(state)
+        self.assertIn("follow-up", result["error"])
+        self.assertEqual(state.question_index, 0)
+
+        # An acknowledgement without a question is not a follow-up.
+        state.transcript.append(TranscriptEntry("bot", "Great, thanks for sharing.", 2.0, 0))
+        self.assertIn("follow-up", handle_next_question(state)["error"])
+
+        state.transcript.append(TranscriptEntry("bot", "Why did you choose pgvector over Qdrant?", 3.0, 0))
+        state.transcript.append(TranscriptEntry("candidate", "It kept everything in Postgres.", 4.0, 0))
+        self.assertEqual(handle_next_question(state)["question_number"], 2)
+
+    def test_candidate_can_skip_without_a_follow_up(self):
+        state = make_state()
+        answer(state, "Honestly I don't know this one, can we skip it?", followed_up=False)
+        self.assertEqual(handle_next_question(state)["question_number"], 2)
+
+    def test_prompt_requires_a_follow_up_and_leaves_the_goodbye_to_the_app(self):
+        prompt = build_system_prompt("JD", "CV", ["Q1", "Q2"])
+        self.assertIn("always ask one short follow-up", prompt)
+        self.assertIn("call end_interview immediately", prompt)
+        self.assertNotIn("Thank the candidate", time_up_note())
+
+    def test_closing_line_is_recognised_when_spoken(self):
+        self.assertTrue(is_closing_line(CLOSING_LINE))
+        self.assertTrue(is_closing_line("Thanks for that. " + CLOSING_LINE.upper()))
+        self.assertFalse(is_closing_line("Thanks, let's move to the next question."))
+
+    def test_closing_line_thanks_and_points_to_the_score(self):
+        self.assertIn("Thank you", CLOSING_LINE)
+        self.assertIn("score", CLOSING_LINE)
     def test_live_interview_starts_with_professional_introduction_question(self):
         planned = ["Describe a recent project.", "How do you debug an API?"]
         self.assertEqual(build_live_questions(planned), [FIRST_QUESTION, *planned])
@@ -70,7 +112,7 @@ class InterviewerTests(unittest.TestCase):
 
     def test_next_question_rejects_a_short_transcription_fragment(self):
         state = make_state()
-        answer(state, "Yes, SQL.")
+        answer(state, "Yes, SQL.", followed_up=False)
         result = handle_next_question(state)
         self.assertIn("too brief", result["error"])
         self.assertEqual(state.question_index, 0)

@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     live_idle_seconds: float = 10.0
     live_answer_pause_seconds: float = 1.2
     live_max_idle_checkins: int = 2
+    live_min_follow_ups: int = 1
     live_max_follow_ups: int = 2
     live_vision_fps: float = 2.0
     live_vision_fps_fallback: float = 1.0

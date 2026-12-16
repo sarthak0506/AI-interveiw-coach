@@ -5,7 +5,7 @@ import { fetchJson } from "../api/client";
 import AppShell from "../components/AppShell";
 import MatchOverview from "../components/MatchOverview";
 import PageHero from "../components/PageHero";
-import { roleTitle } from "../components/sessionView";
+import { roleTitle, roundInfo } from "../components/sessionView";
 import { AttemptHistory, RoundReport } from "../components/Feedback";
 import { INTEGRITY_NOTICE, isRejoinable } from "../live/callState";
 
@@ -74,7 +74,7 @@ export default function PracticePage() {
 
   return (
     <AppShell>
-      <PageHero back={{ to: "/dashboard", label: "My practice" }} title={roleTitle(session.jd_text)} subtitle="Interview practice">
+      <PageHero back={{ to: "/dashboard", label: "My practice" }} title={roleTitle(session.jd_text)} subtitle={`${roundInfo(session.round_type)?.label ?? "Interview"} practice`}>
         <details className="mt-4 max-w-3xl text-sm">
           <summary className="cursor-pointer font-semibold text-white/90 hover:text-white">View job description</summary>
           <p className="mt-2 max-h-64 overflow-y-auto whitespace-pre-wrap rounded-2xl bg-white/10 p-4 leading-6 text-indigo-50 ring-1 ring-white/20">{session.jd_text}</p>

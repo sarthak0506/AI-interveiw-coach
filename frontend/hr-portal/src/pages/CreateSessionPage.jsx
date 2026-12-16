@@ -5,7 +5,7 @@ import { fetchJson } from "../api/client";
 import AppShell from "../components/AppShell";
 import MatchOverview from "../components/MatchOverview";
 import PageHero from "../components/PageHero";
-import { createStep } from "../components/sessionView";
+import { ROUNDS, createStep, moveItem, roundInfo } from "../components/sessionView";
 
 const emptyQuestion = () => ({
   id: crypto.randomUUID(),
@@ -26,6 +26,7 @@ export default function CreateSessionPage() {
   const [createdSession, setCreatedSession] = useState(null);
   const [files, setFiles] = useState({ job_description: null, resume: null });
   const [analysis, setAnalysis] = useState(null);
+  const [roundType, setRoundType] = useState("technical");
 
   const updateField = (event) => {
     setForm((current) => ({ ...current, [event.target.name]: event.target.value }));
@@ -43,6 +44,7 @@ export default function CreateSessionPage() {
     if (files.job_description) body.append("job_description", files.job_description);
     body.append("jd_text", form.jd_text);
     body.append("resume", files.resume);
+    body.append("round_type", roundType);
 
     try {
       const result = await fetchJson("/sessions/analyze", { method: "POST", body });
@@ -71,6 +73,16 @@ export default function CreateSessionPage() {
     );
   };
 
+  const moveQuestion = (index, delta) => setQuestions((current) => moveItem(current, index, delta));
+
+  const chooseRound = (key) => {
+    if (key === roundType) return;
+    setRoundType(key);
+    // Drafted questions belong to the previous round; generate again for the new one.
+    setAnalysis(null);
+    setQuestions([]);
+  };
+
   const removeQuestion = (id) => {
     setQuestions((current) => current.filter((question) => question.id !== id));
   };
@@ -92,6 +104,7 @@ export default function CreateSessionPage() {
         body: JSON.stringify({
           ...form,
           assessment: analysis,
+          round_type: analysis?.round_type || roundType,
         }),
       });
       setCreatedSession(session);
@@ -172,6 +185,7 @@ export default function CreateSessionPage() {
             className="field-input resize-y"
             placeholder="Paste the complete job description here…"
           />
+          <RoundPicker value={roundType} onChange={chooseRound} />
           <div className="mt-5 flex flex-wrap items-center gap-3">
             <button
               type="button"
@@ -179,7 +193,7 @@ export default function CreateSessionPage() {
               disabled={analyzing || submitting || (!files.job_description && !form.jd_text.trim()) || !files.resume}
               className="btn-primary px-5 py-3 text-base"
             >
-              <SparkleIcon /> {analyzing ? "Reviewing your documents…" : "Generate questions with AI"}
+              <SparkleIcon /> {analyzing ? "Reviewing your documents…" : `Generate ${roundInfo(roundType).label} questions`}
             </button>
             {!files.resume && <p className="text-sm text-slate-500">Add your resume to continue.</p>}
           </div>
@@ -194,7 +208,7 @@ export default function CreateSessionPage() {
 
         <section className="rounded-3xl bg-white p-6 shadow-panel ring-1 ring-slate-200 sm:p-7">
           <div className="flex flex-wrap items-start justify-between gap-4">
-            <SectionTitle number={analysis ? 3 : 2} title="Questions" subtitle="Drafted from your resume and the role. Edit, add or remove before you practice." />
+            <SectionTitle number={analysis ? 3 : 2} title={`Questions · ${roundInfo(analysis?.round_type || roundType).label}`} subtitle="Drafted from your resume and the role, in interview order. Reorder, edit, add or remove before you practice." />
             <button type="button" onClick={() => setQuestions((current) => [...current, emptyQuestion()])} className="btn-secondary shrink-0">
               + Add question
             </button>
@@ -207,8 +221,12 @@ export default function CreateSessionPage() {
               </p>
             ) : (
               questions.map((question, index) => (
-                <div key={question.id} className="grid gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-[auto_1fr_180px_auto] sm:items-end">
-                  <span className="hidden h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-violet-500 text-sm font-bold text-white shadow-glow sm:flex">{index + 1}</span>
+                <div key={question.id} className={`grid gap-3 rounded-2xl border p-4 sm:grid-cols-[auto_1fr_180px_auto] sm:items-end ${question.type === "intro" ? "border-brand-200 bg-brand-50/60" : "border-slate-200 bg-slate-50"}`}>
+                  <div className="flex items-center gap-1.5 sm:flex-col sm:gap-1">
+                    <MoveButton label={`Move question ${index + 1} up`} disabled={index === 0} onClick={() => moveQuestion(index, -1)} up />
+                    <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-violet-500 text-sm font-bold text-white shadow-glow">{index + 1}</span>
+                    <MoveButton label={`Move question ${index + 1} down`} disabled={index === questions.length - 1} onClick={() => moveQuestion(index, 1)} />
+                  </div>
                   <div>
                     <label htmlFor={`question-${question.id}`} className="field-label">Question {index + 1}</label>
                     <input
@@ -227,6 +245,8 @@ export default function CreateSessionPage() {
                       onChange={(event) => updateQuestion(question.id, "type", event.target.value)}
                       className="field-input"
                     >
+                      <option value="intro">Introduction</option>
+                      <option value="hr">HR</option>
                       <option value="behavioral">Behavioral</option>
                       <option value="technical">Technical</option>
                       <option value="resume_deep_dive">Resume deep dive</option>
@@ -260,6 +280,41 @@ export default function CreateSessionPage() {
 }
 
 const STEPS = ["Upload role and resume", "Review AI match", "Practice questions"];
+
+function RoundPicker({ value, onChange }) {
+  return (
+    <fieldset className="mt-5">
+      <legend className="field-label">Interview round</legend>
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        {ROUNDS.map((round) => {
+          const selected = round.key === value;
+          return (
+            <label key={round.key}
+              className={`relative flex cursor-pointer flex-col rounded-2xl border-2 p-3.5 transition focus-within:ring-2 focus-within:ring-brand-500 focus-within:ring-offset-2 ${selected ? "border-brand-500 bg-brand-50 shadow-glow" : "border-slate-200 bg-white hover:border-brand-300"}`}>
+              <input type="radio" name="round_type" value={round.key} checked={selected} onChange={() => onChange(round.key)} className="sr-only" aria-label={`${round.label}, ${round.questions} questions`} />
+              <span className="flex items-center justify-between gap-2">
+                <span className={`text-sm font-bold ${selected ? "text-brand-700" : "text-slate-900"}`}>{round.label}</span>
+                <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${selected ? "bg-brand-600 text-white" : "bg-slate-100 text-slate-600"}`}>{round.questions} Qs</span>
+              </span>
+              <span className="mt-1 text-xs leading-5 text-slate-600">{round.description}</span>
+            </label>
+          );
+        })}
+      </div>
+    </fieldset>
+  );
+}
+
+function MoveButton({ label, disabled, onClick, up = false }) {
+  return (
+    <button type="button" onClick={onClick} disabled={disabled} aria-label={label} title={label}
+      className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 transition hover:bg-brand-100 hover:text-brand-700 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d={up ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6"} />
+      </svg>
+    </button>
+  );
+}
 
 function StepBar({ step }) {
   return (

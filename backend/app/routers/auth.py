@@ -10,6 +10,7 @@ from app.deps import get_current_user, get_db
 from app.models import (
     Candidate,
     InterviewSession,
+    InterviewRound,
     InviteAccess,
     LiveInterview,
     PracticeAnswer,
@@ -98,6 +99,7 @@ def export_student_data(
             {
                 "id": session.id,
                 "job_description": session.jd_text,
+                "round_type": session.round_type,
                 "match_score": session.match_score,
                 "match_report": session.match_report,
                 "resume_text": session.candidate.resume_text,
@@ -164,6 +166,9 @@ def delete_student_account(
             synchronize_session=False
         )
         db.query(Question).filter(Question.session_id.in_(session_ids)).delete(
+            synchronize_session=False
+        )
+        db.query(InterviewRound).filter(InterviewRound.session_id.in_(session_ids)).delete(
             synchronize_session=False
         )
         db.query(SessionAssessment).filter(SessionAssessment.session_id.in_(session_ids)).delete(

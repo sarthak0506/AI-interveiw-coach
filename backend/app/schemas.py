@@ -30,10 +30,14 @@ class TokenData(BaseModel):
     email: str | None = None
 
 
+RoundType = Literal["screening", "hr", "technical", "full"]
+
+
 class SessionCreate(BaseModel):
     jd_text: str
     resume_text: str | None = None
     assessment: dict | None = None
+    round_type: RoundType | None = None
     tts_provider: Literal["sarvam", "supertonic"] = "sarvam"
     stt_provider: Literal["sarvam", "whisper", "seamless"] = "sarvam"
 
@@ -48,6 +52,7 @@ class SessionOut(BaseModel):
     created_at: datetime
     match_score: int | None = None
     match_report: dict | None = None
+    round_type: str | None = None
 
     class Config:
         from_attributes = True

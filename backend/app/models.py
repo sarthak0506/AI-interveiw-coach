@@ -77,8 +77,13 @@ class InterviewSession(Base):
     questions = relationship("Question", back_populates="session", order_by="Question.order")
     transcript_entries = relationship("Transcript", back_populates="session")
     assessment = relationship("SessionAssessment", back_populates="session", uselist=False)
+    round = relationship("InterviewRound", back_populates="session", uselist=False)
     practice_attempts = relationship("PracticeAttempt", back_populates="session")
     invite_access = relationship("InviteAccess", back_populates="session", uselist=False)
+
+    @property
+    def round_type(self) -> str | None:
+        return self.round.round_type if self.round else None
 
     @property
     def match_score(self) -> int | None:
@@ -125,6 +130,17 @@ class Transcript(Base):
     timestamp = Column(DateTime(timezone=True), default=utcnow)
 
     session = relationship("InterviewSession", back_populates="transcript_entries")
+
+
+class InterviewRound(Base):
+    """Which interview round a practice session is for (screening, hr, technical, full)."""
+
+    __tablename__ = "interview_rounds"
+
+    session_id = Column(Integer, ForeignKey("interview_sessions.id"), primary_key=True)
+    round_type = Column(String, nullable=False)
+
+    session = relationship("InterviewSession", back_populates="round")
 
 
 class SessionAssessment(Base):

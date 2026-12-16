@@ -56,7 +56,7 @@ if grep -q '^DATABASE_URL=postgresql' .env; then
 fi
 "$VENV_DIR/bin/python" -m uvicorn app.main:app --host 127.0.0.1 --port "$API_PORT" > "$ROOT_DIR/.runtime/backend.log" 2>&1 &
 PIDS+=("$!")
-(cd "$ROOT_DIR/frontend/hr-portal" && VITE_API_URL="http://localhost:$API_PORT" exec node node_modules/vite/bin/vite.js --host 127.0.0.1 --port "$FRONTEND_PORT" --strictPort) > "$ROOT_DIR/.runtime/frontend.log" 2>&1 &
+(cd "$ROOT_DIR/frontend/hr-portal" && VITE_API_URL="/api" API_PORT="$API_PORT" exec node node_modules/vite/bin/vite.js --host 127.0.0.1 --port "$FRONTEND_PORT" --strictPort) > "$ROOT_DIR/.runtime/frontend.log" 2>&1 &
 PIDS+=("$!")
 "$VENV_DIR/bin/python" - <<'PY'
 import time
