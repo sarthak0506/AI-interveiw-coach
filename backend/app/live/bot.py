@@ -73,6 +73,8 @@ NOTE_PREFIX = "[Interview system note, not said by the candidate] "
 CONNECT_TIMEOUT_SECONDS = 60.0
 active_workers: dict[int, PipelineWorker] = {}
 active_bot_tasks: dict[int, asyncio.Task] = {}
+# Attempts whose scoring task is running now. An id leaves the set when its task
+# ends, because SQLite can give a later attempt the same id after rows are deleted.
 _scoring_started: set[int] = set()
 
 
@@ -132,6 +134,7 @@ def schedule_scoring(attempt_id: int) -> None:
             await score_live_attempt(db, attempt_id)
         finally:
             db.close()
+            _scoring_started.discard(attempt_id)
 
     asyncio.get_running_loop().create_task(_run())
 

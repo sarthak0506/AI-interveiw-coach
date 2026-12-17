@@ -1,7 +1,9 @@
+import asyncio
 import json
 import unittest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
+from app.live import bot
 from app.live.scoring import group_answers, score_live_attempt, stuck_attempt_ids
 from app.live.state import TranscriptEntry
 from app.models import LiveInterview, PracticeAnswer
@@ -119,6 +121,18 @@ class ScoreLiveAttemptTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["rubric"]["evidence"]["score"], 8)
         self.assertEqual(self.attempt.score, 80)
 
+    async def test_completed_attempt_is_not_scored_again(self):
+        self.add_live([entry("bot", "First?", 0), entry("candidate", "A", 0)])
+        await score_live_attempt(self.db, self.attempt.id, fake_coach())
+        report = self.attempt.report_json
+        late = fake_coach()
+
+        await score_live_attempt(self.db, self.attempt.id, late)
+
+        late.evaluate_answer.assert_not_awaited()
+        self.assertEqual(self.attempt.status, "completed")
+        self.assertEqual(self.attempt.report_json, report)
+
     async def test_answer_scoring_failure_still_completes(self):
         self.add_live([entry("bot", "First?", 0), entry("candidate", "A", 0)])
         coach = fake_coach()
@@ -136,3 +150,45 @@ class ScoreLiveAttemptTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ScheduleScoringTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.calls = []
+        self.release = asyncio.Event()
+
+        async def fake_score(db, attempt_id):
+            self.calls.append(attempt_id)
+            await self.release.wait()
+
+        for target in (
+            patch.object(bot, "score_live_attempt", fake_score),
+            patch.object(bot, "SessionLocal", MagicMock()),
+            patch.object(bot, "_scoring_started", set()),
+        ):
+            target.start()
+            self.addCleanup(target.stop)
+
+    async def settle(self):
+        for _ in range(5):
+            await asyncio.sleep(0)
+
+    async def test_duplicate_request_while_scoring_is_ignored(self):
+        bot.schedule_scoring(4)
+        bot.schedule_scoring(4)
+        await self.settle()
+
+        self.assertEqual(self.calls, [4])
+        self.release.set()
+        await self.settle()
+
+    async def test_reused_attempt_id_is_scored_again(self):
+        # SQLite reuses the highest id after rows are deleted, so a new
+        # interview can get the id of one that was scored earlier.
+        self.release.set()
+        bot.schedule_scoring(4)
+        await self.settle()
+        bot.schedule_scoring(4)
+        await self.settle()
+
+        self.assertEqual(self.calls, [4, 4])
