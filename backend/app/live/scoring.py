@@ -67,7 +67,8 @@ def _empty_report(summary: str, prompt: str) -> dict:
 
 async def score_live_attempt(db: Session, attempt_id: int, coach: InterviewCoach | None = None) -> None:
     attempt = db.get(PracticeAttempt, attempt_id)
-    if attempt is None or attempt.live is None:
+    # A late duplicate request must not re-score (and overwrite) a finished report.
+    if attempt is None or attempt.live is None or attempt.status == "completed":
         return
     attempt.status = "scoring"
     db.commit()
